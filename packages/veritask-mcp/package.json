@@ -1,0 +1,18 @@
+{
+  "name": "veritask-mcp",
+  "version": "1.0.0",
+  "description": "Local stdio MCP bridge for VeriTask AI — scan local folders and inspect runs from Claude Desktop and stdio MCP clients.",
+  "type": "module",
+  "bin": {
+    "veritask-mcp": "./index.mjs"
+  },
+  "main": "./index.mjs",
+  "scripts": {
+    "start": "node ./index.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "jszip": "^3.10.1",
+    "zod": "^4.0.0"
+  }
+}
