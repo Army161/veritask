@@ -7,6 +7,6 @@ export async function GET(request: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const logs = listAuditLogsForUser(user.id);
+  const logs = await listAuditLogsForUser(user.id);
   return NextResponse.json({ logs });
 }

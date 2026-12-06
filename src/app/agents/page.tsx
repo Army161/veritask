@@ -1,63 +1,131 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import { Bot, CheckCircle2, Clock } from 'lucide-react';
+import { Bot, CheckCircle2, ChevronDown, ChevronUp, Cpu, Sparkles } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { AGENT_METADATA } from '@/lib/scanner';
-import { ALL_AGENTS } from '@/lib/types';
+import { AGENT_REGISTRY } from '@/lib/agents/registry';
+import { ALL_AGENTS, type AgentName } from '@/lib/types';
 
 export default function AgentsPage() {
+  const [expanded, setExpanded] = useState<AgentName | null>('VeriSecurity');
+
   return (
     <AppShell>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-white">Verification Agents Registry</h1>
+            <h1 className="text-2xl font-bold text-white">
+              12 Specialized Verification Agents
+            </h1>
             <p className="text-xs text-[#A2AFC0] max-w-2xl mt-1">
-              VeriTask organizes verification into 12 specialized capability modules. Static modules execute deterministically in memory today; dynamic modules requiring browser/runtime execution are transparently marked <code className="font-mono text-[#25E3A2]">Worker Required</code>.
+              Every VeriTask AI agent operates with dedicated domain skills, deterministic tools, and explicit execution instructions across source archives, live website URLs, GitHub repos, preview environments, screenshots, and PRDs.
             </p>
           </div>
-          <Link href="/verify" className="vt-btn-primary px-4 py-2.5 text-xs">
-            Run Verification →
+          <Link href="/verify" className="vt-btn-primary px-5 py-2.5 text-xs">
+            Run 12-Agent Verification →
           </Link>
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid md:grid-cols-2 gap-4">
           {ALL_AGENTS.map((name) => {
-            const meta = AGENT_METADATA[name];
+            const def = AGENT_REGISTRY[name];
+            const isOpen = expanded === name;
             return (
-              <div key={name} className="vt-card p-5 space-y-3 flex flex-col justify-between">
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Bot className="h-5 w-5 text-[#25E3A2]" />
-                      <h2 className="text-base font-bold text-white">{name}</h2>
+              <div
+                key={name}
+                className="vt-card p-5 space-y-4 flex flex-col justify-between"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-xl bg-[#10382F] text-[#25E3A2] shrink-0">
+                        <Bot className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-base font-bold text-white">{def.name}</h2>
+                          <span className="font-mono text-[10px] text-[#A2AFC0]">
+                            v{def.version}
+                          </span>
+                        </div>
+                        <p className="text-xs font-medium text-[#25E3A2]">{def.role}</p>
+                      </div>
                     </div>
-                    {meta.supportsStatic ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#25E3A2]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#25E3A2]">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Active Static
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#25E3A2]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#25E3A2] shrink-0">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Active
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                    {def.description}
+                  </p>
+
+                  {/* Skills */}
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#A2AFC0] flex items-center gap-1.5">
+                      <Sparkles className="h-3 w-3 text-[#25E3A2]" />
+                      <span>Agent Skills ({def.skills.length})</span>
+                    </div>
+                    <div className="grid gap-1.5">
+                      {def.skills.map((skill) => (
+                        <div
+                          key={skill.id}
+                          className="rounded-lg bg-[#0D1522] border border-[#2D3B4D]/70 px-3 py-2 text-xs"
+                        >
+                          <div className="font-semibold text-white">{skill.name}</div>
+                          <div className="text-[11px] text-[#A2AFC0]">
+                            {skill.description}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Expandable System Instructions */}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(isOpen ? null : name)}
+                      className="text-xs font-semibold text-[#25E3A2] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Cpu className="h-3.5 w-3.5" />
+                      <span>
+                        {isOpen ? 'Hide agent instructions' : 'View agent system instructions'}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#1D2B3E] px-2.5 py-0.5 text-[10px] font-semibold text-[#A2AFC0]">
-                        <Clock className="h-3 w-3" />
-                        Worker Required
-                      </span>
+                      {isOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    {isOpen && (
+                      <div className="mt-2 rounded-lg border border-[#25E3A2]/30 bg-[#0A1E1C] p-3 text-xs text-[#D1FAE5] leading-relaxed">
+                        {def.systemInstructions}
+                      </div>
                     )}
                   </div>
-                  <p className="text-xs text-[#A2AFC0] leading-relaxed">{meta.description}</p>
                 </div>
 
-                <div className="pt-2 border-t border-[#2D3B4D]/60 flex flex-wrap gap-1.5">
-                  {meta.tools.map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-md bg-[#0D1522] border border-[#2D3B4D] px-2 py-0.5 text-[10px] font-mono text-[#CBD5E1]"
-                    >
-                      {t}
+                {/* Tools + Supported Intake Badges */}
+                <div className="pt-3 border-t border-[#2D3B4D]/60 space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {def.tools.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded-md bg-[#0D1522] border border-[#2D3B4D] px-2 py-0.5 text-[10px] font-mono text-[#CBD5E1]"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="text-[10px] text-[#A2AFC0]">
+                    Intakes:{' '}
+                    <span className="font-mono text-[#CBD5E1]">
+                      {def.supportedInputs.join(', ')}
                     </span>
-                  ))}
+                  </div>
                 </div>
               </div>
             );

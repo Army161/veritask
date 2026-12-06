@@ -35,7 +35,7 @@ export async function PATCH(request: Request) {
       Business: 5000,
     };
 
-    const updated = updateUser(user.id, {
+    const updated = await updateUser(user.id, {
       fullName: body.fullName ? body.fullName.trim() : user.fullName,
       onboardingComplete:
         body.onboardingComplete !== undefined
@@ -51,7 +51,7 @@ export async function PATCH(request: Request) {
     if (!updated) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
-    appendAudit(user.id, 'account.updated', 'user', user.id, 'Updated account preferences');
+    await appendAudit(user.id, 'account.updated', 'user', user.id, 'Updated account preferences');
     return NextResponse.json({ user: toPublicUser(updated) });
   } catch {
     return NextResponse.json({ error: 'Failed to update profile.' }, { status: 400 });
@@ -63,7 +63,7 @@ export async function DELETE(request: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  deleteUserAndData(user.id);
+  await deleteUserAndData(user.id);
   const response = NextResponse.json({ deleted: true });
   response.cookies.set(SESSION_COOKIE, '', {
     httpOnly: true,

@@ -70,7 +70,7 @@ export async function getAuthenticatedUser(request?: Request): Promise<User | nu
     if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
       const apiKey = authHeader.slice(7).trim();
       if (apiKey) {
-        return findUserByApiKey(apiKey);
+        return await findUserByApiKey(apiKey);
       }
     }
   }
@@ -79,7 +79,7 @@ export async function getAuthenticatedUser(request?: Request): Promise<User | nu
   if (!token) return null;
   const userId = verifySessionToken(token);
   if (!userId) return null;
-  return getUserById(userId);
+  return await getUserById(userId);
 }
 
 export function validatePasswordStrength(password: string): string | null {

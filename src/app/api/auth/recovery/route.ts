@@ -18,7 +18,7 @@ export async function POST(request: Request) {
       if (pwErr) {
         return NextResponse.json({ error: pwErr }, { status: 400 });
       }
-      const ok = consumeResetToken(token, hashPassword(newPassword));
+      const ok = await consumeResetToken(token, hashPassword(newPassword));
       if (!ok) {
         return NextResponse.json(
           { error: 'Invalid or expired recovery token.' },
@@ -29,13 +29,12 @@ export async function POST(request: Request) {
     }
 
     const email = (body.email || '').trim().toLowerCase();
-    const token = createResetToken(email);
-    // In local V1 mode without SMTP, return the local recovery token directly so the user can test recovery
+    const token = await createResetToken(email);
     return NextResponse.json({
       requested: true,
       localDevToken: token,
       note: token
-        ? 'Local dev mode (no SMTP configured): use the recovery token below to reset your password.'
+        ? 'No SMTP configured: use the recovery token below to reset your password.'
         : 'If an account matches that email, a recovery token was generated.',
     });
   } catch {

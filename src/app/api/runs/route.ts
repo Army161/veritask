@@ -9,6 +9,6 @@ export async function GET(request: Request) {
   }
   const { searchParams } = new URL(request.url);
   const projectId = searchParams.get('projectId') || undefined;
-  const runs = listRunsForUser(user.id, projectId);
+  const runs = await listRunsForUser(user.id, projectId);
   return NextResponse.json({ runs });
 }

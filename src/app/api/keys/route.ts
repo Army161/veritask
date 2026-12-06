@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const keys = listApiKeysForUser(user.id).map((k) => ({
+  const keys = (await listApiKeysForUser(user.id)).map((k) => ({
     id: k.id,
     name: k.name,
     prefix: k.prefix,
@@ -24,10 +24,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser(request);
   if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Unauthorized — please sign in again to generate an API key.' },
+      { status: 401 }
+    );
   }
   const body = (await request.json().catch(() => ({}))) as { name?: string };
-  const { record, plaintextKey } = createApiKeyForUser(
+  const { record, plaintextKey } = await createApiKeyForUser(
     user.id,
     body.name || 'CLI / MCP Integration Key'
   );
@@ -55,7 +58,7 @@ export async function DELETE(request: Request) {
   if (!id) {
     return NextResponse.json({ error: 'Missing key id.' }, { status: 400 });
   }
-  const ok = revokeApiKeyForUser(user.id, id);
+  const ok = await revokeApiKeyForUser(user.id, id);
   if (!ok) {
     return NextResponse.json({ error: 'Key not found.' }, { status: 404 });
   }

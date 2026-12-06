@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { get as blobGet, put as blobPut } from '@vercel/blob';
 import type {
   ApiKeyRecord,
   AuditLogEntry,
@@ -20,59 +21,109 @@ interface DatabaseSchema {
   resetTokens: { token: string; userId: string; expiresAt: string }[];
 }
 
-const DATA_DIR = process.env.VERCEL
+const BLOB_PATH = 'veritask-state/veritask-db.json';
+const LOCAL_DATA_DIR = process.env.VERCEL
   ? path.join('/tmp', 'veritask-data')
   : path.join(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'veritask-db.json');
+const LOCAL_DB_PATH = path.join(LOCAL_DATA_DIR, 'veritask-db.json');
 
-function ensureDb(): DatabaseSchema {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function useVercelBlob(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN && process.env.VERITASK_FORCE_LOCAL_DB !== '1');
+}
+
+function emptyDb(): DatabaseSchema {
+  return {
+    users: [],
+    projects: [],
+    runs: [],
+    apiKeys: [],
+    auditLogs: [],
+    resetTokens: [],
+  };
+}
+
+function normalizeDb(parsed: Partial<DatabaseSchema>): DatabaseSchema {
+  return {
+    users: parsed.users ?? [],
+    projects: parsed.projects ?? [],
+    runs: parsed.runs ?? [],
+    apiKeys: parsed.apiKeys ?? [],
+    auditLogs: parsed.auditLogs ?? [],
+    resetTokens: parsed.resetTokens ?? [],
+  };
+}
+
+function readLocalDb(): DatabaseSchema {
+  if (!fs.existsSync(LOCAL_DATA_DIR)) {
+    fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
   }
-  if (!fs.existsSync(DB_PATH)) {
-    const empty: DatabaseSchema = {
-      users: [],
-      projects: [],
-      runs: [],
-      apiKeys: [],
-      auditLogs: [],
-      resetTokens: [],
-    };
-    writeDb(empty);
+  if (!fs.existsSync(LOCAL_DB_PATH)) {
+    const empty = emptyDb();
+    writeLocalDb(empty);
     return empty;
   }
   try {
-    const raw = fs.readFileSync(DB_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
-    return {
-      users: parsed.users ?? [],
-      projects: parsed.projects ?? [],
-      runs: parsed.runs ?? [],
-      apiKeys: parsed.apiKeys ?? [],
-      auditLogs: parsed.auditLogs ?? [],
-      resetTokens: parsed.resetTokens ?? [],
-    };
+    const raw = fs.readFileSync(LOCAL_DB_PATH, 'utf-8');
+    return normalizeDb(JSON.parse(raw) as Partial<DatabaseSchema>);
   } catch {
-    const empty: DatabaseSchema = {
-      users: [],
-      projects: [],
-      runs: [],
-      apiKeys: [],
-      auditLogs: [],
-      resetTokens: [],
-    };
-    writeDb(empty);
-    return empty;
+    return emptyDb();
   }
 }
 
-function writeDb(db: DatabaseSchema): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function writeLocalDb(db: DatabaseSchema): void {
+  if (!fs.existsSync(LOCAL_DATA_DIR)) {
+    fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
   }
-  const tmp = `${DB_PATH}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const tmp = `${LOCAL_DB_PATH}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmp, DB_PATH);
+  fs.renameSync(tmp, LOCAL_DB_PATH);
+}
+
+async function readDb(): Promise<DatabaseSchema> {
+  if (useVercelBlob()) {
+    try {
+      const result = await blobGet(BLOB_PATH, {
+        access: 'private',
+        useCache: false,
+      });
+      if (!result || result.statusCode !== 200 || !result.stream) {
+        return emptyDb();
+      }
+      const raw = await new Response(result.stream).text();
+      if (!raw.trim()) return emptyDb();
+      return normalizeDb(JSON.parse(raw) as Partial<DatabaseSchema>);
+    } catch {
+      return readLocalDb();
+    }
+  }
+  return readLocalDb();
+}
+
+async function writeDb(db: DatabaseSchema): Promise<void> {
+  const serialized = JSON.stringify(db, null, 2);
+  if (useVercelBlob()) {
+    await blobPut(BLOB_PATH, serialized, {
+      access: 'private',
+      contentType: 'application/json',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+    });
+    return;
+  }
+  writeLocalDb(db);
+}
+
+// Serialize writes within a single Node runtime process to prevent lost updates
+let writeChain: Promise<unknown> = Promise.resolve();
+function withWriteLock<T>(fn: (db: DatabaseSchema) => Promise<T> | T): Promise<T> {
+  const next = writeChain.then(async () => {
+    const db = await readDb();
+    const result = await fn(db);
+    await writeDb(db);
+    return result;
+  });
+  writeChain = next.catch(() => {});
+  return next;
 }
 
 export function toPublicUser(user: User): PublicUser {
@@ -91,79 +142,79 @@ export function toPublicUser(user: User): PublicUser {
   };
 }
 
-export function appendAudit(
+export async function appendAudit(
   userId: string,
   action: string,
   resourceType: string,
   resourceId: string,
   detail: string
-): void {
-  const db = ensureDb();
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId,
-    action,
-    resourceType,
-    resourceId,
-    detail,
-    createdAt: new Date().toISOString(),
+): Promise<void> {
+  await withWriteLock((db) => {
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId,
+      action,
+      resourceType,
+      resourceId,
+      detail,
+      createdAt: new Date().toISOString(),
+    });
+    if (db.auditLogs.length > 500) {
+      db.auditLogs = db.auditLogs.slice(0, 500);
+    }
   });
-  if (db.auditLogs.length > 500) {
-    db.auditLogs = db.auditLogs.slice(0, 500);
-  }
-  writeDb(db);
 }
 
-export function getUserByEmail(email: string): User | null {
-  const db = ensureDb();
+export async function getUserByEmail(email: string): Promise<User | null> {
+  const db = await readDb();
   const normalized = email.trim().toLowerCase();
   return db.users.find((u) => u.email.toLowerCase() === normalized) ?? null;
 }
 
-export function getUserById(id: string): User | null {
-  const db = ensureDb();
+export async function getUserById(id: string): Promise<User | null> {
+  const db = await readDb();
   return db.users.find((u) => u.id === id) ?? null;
 }
 
-export function createUser(input: {
+export async function createUser(input: {
   fullName: string;
   email: string;
   passwordHash: string;
-}): User {
-  const db = ensureDb();
-  const normalized = input.email.trim().toLowerCase();
-  if (db.users.some((u) => u.email.toLowerCase() === normalized)) {
-    throw new Error('An account with this email already exists.');
-  }
-  const user: User = {
-    id: crypto.randomUUID(),
-    fullName: input.fullName.trim(),
-    email: normalized,
-    passwordHash: input.passwordHash,
-    role: 'owner',
-    plan: 'Pro',
-    monthlyLimit: 500,
-    verificationsUsed: 0,
-    onboardingComplete: false,
-    verificationGoals: ['Code', 'Security'],
-    consentAcceptedAt: new Date().toISOString(),
-    createdAt: new Date().toISOString(),
-  };
-  db.users.push(user);
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId: user.id,
-    action: 'account.created',
-    resourceType: 'user',
-    resourceId: user.id,
-    detail: `Account created for ${user.email}`,
-    createdAt: new Date().toISOString(),
+}): Promise<User> {
+  return withWriteLock((db) => {
+    const normalized = input.email.trim().toLowerCase();
+    if (db.users.some((u) => u.email.toLowerCase() === normalized)) {
+      throw new Error('An account with this email already exists.');
+    }
+    const user: User = {
+      id: crypto.randomUUID(),
+      fullName: input.fullName.trim(),
+      email: normalized,
+      passwordHash: input.passwordHash,
+      role: 'owner',
+      plan: 'Pro',
+      monthlyLimit: 500,
+      verificationsUsed: 0,
+      onboardingComplete: false,
+      verificationGoals: ['Code', 'Security'],
+      consentAcceptedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(user);
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      action: 'account.created',
+      resourceType: 'user',
+      resourceId: user.id,
+      detail: `Account created for ${user.email}`,
+      createdAt: new Date().toISOString(),
+    });
+    return user;
   });
-  writeDb(db);
-  return user;
 }
 
-export function updateUser(
+export async function updateUser(
   userId: string,
   patch: Partial<
     Pick<
@@ -177,278 +228,310 @@ export function updateUser(
       | 'passwordHash'
     >
   >
-): User | null {
-  const db = ensureDb();
-  const idx = db.users.findIndex((u) => u.id === userId);
-  if (idx === -1) return null;
-  db.users[idx] = { ...db.users[idx], ...patch };
-  writeDb(db);
-  return db.users[idx];
+): Promise<User | null> {
+  return withWriteLock((db) => {
+    const idx = db.users.findIndex((u) => u.id === userId);
+    if (idx === -1) return null;
+    db.users[idx] = { ...db.users[idx], ...patch };
+    return db.users[idx];
+  });
 }
 
-export function deleteUserAndData(userId: string): boolean {
-  const db = ensureDb();
-  const existed = db.users.some((u) => u.id === userId);
-  if (!existed) return false;
-  db.users = db.users.filter((u) => u.id !== userId);
-  db.projects = db.projects.filter((p) => p.userId !== userId);
-  db.runs = db.runs.filter((r) => r.userId !== userId);
-  db.apiKeys = db.apiKeys.filter((k) => k.userId !== userId);
-  db.auditLogs = db.auditLogs.filter((l) => l.userId !== userId);
-  db.resetTokens = db.resetTokens.filter((t) => t.userId !== userId);
-  writeDb(db);
-  return true;
+export async function deleteUserAndData(userId: string): Promise<boolean> {
+  return withWriteLock((db) => {
+    const existed = db.users.some((u) => u.id === userId);
+    if (!existed) return false;
+    db.users = db.users.filter((u) => u.id !== userId);
+    db.projects = db.projects.filter((p) => p.userId !== userId);
+    db.runs = db.runs.filter((r) => r.userId !== userId);
+    db.apiKeys = db.apiKeys.filter((k) => k.userId !== userId);
+    db.auditLogs = db.auditLogs.filter((l) => l.userId !== userId);
+    db.resetTokens = db.resetTokens.filter((t) => t.userId !== userId);
+    return true;
+  });
 }
 
-export function createResetToken(email: string): string | null {
-  const db = ensureDb();
-  const user = db.users.find(
-    (u) => u.email.toLowerCase() === email.trim().toLowerCase()
-  );
-  if (!user) return null;
-  const token = `vt_rst_${crypto.randomBytes(16).toString('hex')}`;
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-  db.resetTokens = db.resetTokens.filter((t) => t.userId !== user.id);
-  db.resetTokens.push({ token, userId: user.id, expiresAt });
-  writeDb(db);
-  return token;
+export async function createResetToken(email: string): Promise<string | null> {
+  return withWriteLock((db) => {
+    const user = db.users.find(
+      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
+    );
+    if (!user) return null;
+    const token = `vt_rst_${crypto.randomBytes(16).toString('hex')}`;
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    db.resetTokens = db.resetTokens.filter((t) => t.userId !== user.id);
+    db.resetTokens.push({ token, userId: user.id, expiresAt });
+    return token;
+  });
 }
 
-export function consumeResetToken(token: string, newPasswordHash: string): boolean {
-  const db = ensureDb();
-  const entry = db.resetTokens.find((t) => t.token === token);
-  if (!entry || new Date(entry.expiresAt).getTime() < Date.now()) {
-    return false;
-  }
-  const idx = db.users.findIndex((u) => u.id === entry.userId);
-  if (idx === -1) return false;
-  db.users[idx].passwordHash = newPasswordHash;
-  db.resetTokens = db.resetTokens.filter((t) => t.token !== token);
-  writeDb(db);
-  return true;
+export async function consumeResetToken(
+  token: string,
+  newPasswordHash: string
+): Promise<boolean> {
+  return withWriteLock((db) => {
+    const entry = db.resetTokens.find((t) => t.token === token);
+    if (!entry || new Date(entry.expiresAt).getTime() < Date.now()) {
+      return false;
+    }
+    const idx = db.users.findIndex((u) => u.id === entry.userId);
+    if (idx === -1) return false;
+    db.users[idx].passwordHash = newPasswordHash;
+    db.resetTokens = db.resetTokens.filter((t) => t.token !== token);
+    return true;
+  });
 }
 
 // Projects (strictly tenant-isolated by userId)
-export function listProjectsForUser(userId: string): Project[] {
-  const db = ensureDb();
+export async function listProjectsForUser(userId: string): Promise<Project[]> {
+  const db = await readDb();
   return db.projects
     .filter((p) => p.userId === userId)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function getProjectForUser(userId: string, projectId: string): Project | null {
-  const db = ensureDb();
+export async function getProjectForUser(
+  userId: string,
+  projectId: string
+): Promise<Project | null> {
+  const db = await readDb();
   return db.projects.find((p) => p.userId === userId && p.id === projectId) ?? null;
 }
 
-export function upsertProjectForUser(
+export async function upsertProjectForUser(
   userId: string,
   name: string,
   type: string,
   description?: string
-): Project {
-  const db = ensureDb();
-  const trimmed = name.trim();
-  const existing = db.projects.find(
-    (p) => p.userId === userId && p.name.toLowerCase() === trimmed.toLowerCase()
-  );
-  const now = new Date().toISOString();
-  if (existing) {
-    existing.type = type || existing.type;
-    if (description) existing.description = description;
-    existing.updatedAt = now;
-    writeDb(db);
-    return existing;
-  }
-  const project: Project = {
-    id: crypto.randomUUID(),
-    userId,
-    name: trimmed,
-    type: type || 'Web App',
-    description: description || `${type || 'Web App'} verified with VeriTask AI`,
-    createdAt: now,
-    updatedAt: now,
-    latestRunId: null,
-    runCount: 0,
-  };
-  db.projects.push(project);
-  writeDb(db);
-  return project;
+): Promise<Project> {
+  return withWriteLock((db) => {
+    const trimmed = name.trim();
+    const existing = db.projects.find(
+      (p) => p.userId === userId && p.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    const now = new Date().toISOString();
+    if (existing) {
+      existing.type = type || existing.type;
+      if (description) existing.description = description;
+      existing.updatedAt = now;
+      return existing;
+    }
+    const project: Project = {
+      id: crypto.randomUUID(),
+      userId,
+      name: trimmed,
+      type: type || 'Web App',
+      description: description || `${type || 'Web App'} verified with VeriTask AI`,
+      createdAt: now,
+      updatedAt: now,
+      latestRunId: null,
+      runCount: 0,
+    };
+    db.projects.push(project);
+    return project;
+  });
 }
 
-export function deleteProjectForUser(userId: string, projectId: string): boolean {
-  const db = ensureDb();
-  const target = db.projects.find((p) => p.userId === userId && p.id === projectId);
-  if (!target) return false;
-  db.projects = db.projects.filter((p) => !(p.userId === userId && p.id === projectId));
-  db.runs = db.runs.filter((r) => !(r.userId === userId && r.projectId === projectId));
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId,
-    action: 'project.deleted',
-    resourceType: 'project',
-    resourceId: projectId,
-    detail: `Deleted project "${target.name}" and all associated runs`,
-    createdAt: new Date().toISOString(),
+export async function deleteProjectForUser(
+  userId: string,
+  projectId: string
+): Promise<boolean> {
+  return withWriteLock((db) => {
+    const target = db.projects.find((p) => p.userId === userId && p.id === projectId);
+    if (!target) return false;
+    db.projects = db.projects.filter((p) => !(p.userId === userId && p.id === projectId));
+    db.runs = db.runs.filter((r) => !(r.userId === userId && r.projectId === projectId));
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId,
+      action: 'project.deleted',
+      resourceType: 'project',
+      resourceId: projectId,
+      detail: `Deleted project "${target.name}" and all associated runs`,
+      createdAt: new Date().toISOString(),
+    });
+    return true;
   });
-  writeDb(db);
-  return true;
 }
 
 // Verification Runs (strictly tenant-isolated by userId)
-export function saveRun(run: VerificationRun): VerificationRun {
-  const db = ensureDb();
-  db.runs.unshift(run);
-  const proj = db.projects.find(
-    (p) => p.userId === run.userId && p.id === run.projectId
-  );
-  if (proj) {
-    proj.latestRunId = run.id;
-    proj.runCount = db.runs.filter(
-      (r) => r.userId === run.userId && r.projectId === proj.id
-    ).length;
-    proj.updatedAt = run.createdAt;
-  }
-  const user = db.users.find((u) => u.id === run.userId);
-  if (user) {
-    user.verificationsUsed += 1;
-  }
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId: run.userId,
-    action: 'verification.completed',
-    resourceType: 'run',
-    resourceId: run.id,
-    detail: `Scanned "${run.projectName}" (${run.filesScanned} files, ${run.findings.length} findings, score ${run.readinessScore})`,
-    createdAt: run.createdAt,
+export async function saveRun(run: VerificationRun): Promise<VerificationRun> {
+  return withWriteLock((db) => {
+    db.runs.unshift(run);
+    // Keep storage compact across large workspaces (up to 250 runs)
+    if (db.runs.length > 250) {
+      db.runs = db.runs.slice(0, 250);
+    }
+    const proj = db.projects.find(
+      (p) => p.userId === run.userId && p.id === run.projectId
+    );
+    if (proj) {
+      proj.latestRunId = run.id;
+      proj.runCount = db.runs.filter(
+        (r) => r.userId === run.userId && r.projectId === proj.id
+      ).length;
+      proj.updatedAt = run.createdAt;
+    }
+    const user = db.users.find((u) => u.id === run.userId);
+    if (user) {
+      user.verificationsUsed += 1;
+    }
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId: run.userId,
+      action: 'verification.completed',
+      resourceType: 'run',
+      resourceId: run.id,
+      detail: `Verified "${run.projectName}" via ${run.inputMethod} (${run.checksTotal} checks, ${run.findings.length} findings, score ${run.readinessScore}%)`,
+      createdAt: run.createdAt,
+    });
+    return run;
   });
-  writeDb(db);
-  return run;
 }
 
-export function listRunsForUser(userId: string, projectId?: string): VerificationRun[] {
-  const db = ensureDb();
+export async function listRunsForUser(
+  userId: string,
+  projectId?: string
+): Promise<VerificationRun[]> {
+  const db = await readDb();
   return db.runs
     .filter((r) => r.userId === userId && (!projectId || r.projectId === projectId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function getRunForUser(userId: string, runId: string): VerificationRun | null {
-  const db = ensureDb();
+export async function getRunForUser(
+  userId: string,
+  runId: string
+): Promise<VerificationRun | null> {
+  const db = await readDb();
   return db.runs.find((r) => r.userId === userId && r.id === runId) ?? null;
 }
 
-export function updateFindingState(
+export async function updateFindingState(
   userId: string,
   runId: string,
   findingId: string,
   patch: { confidence?: FindingConfidence; sentToAgent?: boolean }
-): VerificationRun | null {
-  const db = ensureDb();
-  const run = db.runs.find((r) => r.userId === userId && r.id === runId);
-  if (!run) return null;
-  const finding = run.findings.find((f) => f.id === findingId);
-  if (!finding) return null;
-  if (patch.confidence) finding.confidence = patch.confidence;
-  if (patch.sentToAgent !== undefined) finding.sentToAgent = patch.sentToAgent;
-  writeDb(db);
-  return run;
-}
-
-export function deleteRunForUser(userId: string, runId: string): boolean {
-  const db = ensureDb();
-  const run = db.runs.find((r) => r.userId === userId && r.id === runId);
-  if (!run) return false;
-  db.runs = db.runs.filter((r) => !(r.userId === userId && r.id === runId));
-  const proj = db.projects.find((p) => p.userId === userId && p.id === run.projectId);
-  if (proj) {
-    const remaining = db.runs
-      .filter((r) => r.userId === userId && r.projectId === proj.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    proj.runCount = remaining.length;
-    proj.latestRunId = remaining[0]?.id ?? null;
-  }
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId,
-    action: 'run.deleted',
-    resourceType: 'run',
-    resourceId: runId,
-    detail: `Deleted verification run for "${run.projectName}"`,
-    createdAt: new Date().toISOString(),
+): Promise<VerificationRun | null> {
+  return withWriteLock((db) => {
+    const run = db.runs.find((r) => r.userId === userId && r.id === runId);
+    if (!run) return null;
+    const finding = run.findings.find((f) => f.id === findingId);
+    if (!finding) return null;
+    if (patch.confidence) finding.confidence = patch.confidence;
+    if (patch.sentToAgent !== undefined) finding.sentToAgent = patch.sentToAgent;
+    return run;
   });
-  writeDb(db);
-  return true;
 }
 
-// API Keys
-export function listApiKeysForUser(userId: string): ApiKeyRecord[] {
-  const db = ensureDb();
+export async function deleteRunForUser(
+  userId: string,
+  runId: string
+): Promise<boolean> {
+  return withWriteLock((db) => {
+    const run = db.runs.find((r) => r.userId === userId && r.id === runId);
+    if (!run) return false;
+    db.runs = db.runs.filter((r) => !(r.userId === userId && r.id === runId));
+    const proj = db.projects.find((p) => p.userId === userId && p.id === run.projectId);
+    if (proj) {
+      const remaining = db.runs
+        .filter((r) => r.userId === userId && r.projectId === proj.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      proj.runCount = remaining.length;
+      proj.latestRunId = remaining[0]?.id ?? null;
+    }
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId,
+      action: 'run.deleted',
+      resourceType: 'run',
+      resourceId: runId,
+      detail: `Deleted verification run for "${run.projectName}"`,
+      createdAt: new Date().toISOString(),
+    });
+    return true;
+  });
+}
+
+// API Keys (stored strictly as SHA-256 hash; never stored in plaintext)
+export async function listApiKeysForUser(userId: string): Promise<ApiKeyRecord[]> {
+  const db = await readDb();
   return db.apiKeys
     .filter((k) => k.userId === userId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function createApiKeyForUser(
+export async function createApiKeyForUser(
   userId: string,
   name: string
-): { record: ApiKeyRecord; plaintextKey: string } {
-  const db = ensureDb();
+): Promise<{ record: ApiKeyRecord; plaintextKey: string }> {
   const rawSecret = crypto.randomBytes(24).toString('hex');
-  const plaintextKey = `vt_local_${rawSecret}`;
+  const plaintextKey = `vt_live_${rawSecret}`;
   const keyHash = crypto.createHash('sha256').update(plaintextKey).digest('hex');
-  const record: ApiKeyRecord = {
-    id: crypto.randomUUID(),
-    userId,
-    name: name.trim() || 'CLI / MCP Token',
-    prefix: plaintextKey.slice(0, 15) + '…',
-    keyHash,
-    createdAt: new Date().toISOString(),
-    lastUsedAt: null,
-  };
-  db.apiKeys.unshift(record);
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId,
-    action: 'apikey.created',
-    resourceType: 'api_key',
-    resourceId: record.id,
-    detail: `Created API key "${record.name}" (${record.prefix})`,
-    createdAt: record.createdAt,
+
+  const record = await withWriteLock((db) => {
+    const created: ApiKeyRecord = {
+      id: crypto.randomUUID(),
+      userId,
+      name: name.trim() || 'CLI / MCP Token',
+      prefix: plaintextKey.slice(0, 14) + '…',
+      keyHash,
+      createdAt: new Date().toISOString(),
+      lastUsedAt: null,
+    };
+    db.apiKeys.unshift(created);
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId,
+      action: 'apikey.created',
+      resourceType: 'api_key',
+      resourceId: created.id,
+      detail: `Created API key "${created.name}" (${created.prefix})`,
+      createdAt: created.createdAt,
+    });
+    return created;
   });
-  writeDb(db);
+
   return { record, plaintextKey };
 }
 
-export function revokeApiKeyForUser(userId: string, keyId: string): boolean {
-  const db = ensureDb();
-  const existed = db.apiKeys.some((k) => k.userId === userId && k.id === keyId);
-  if (!existed) return false;
-  db.apiKeys = db.apiKeys.filter((k) => !(k.userId === userId && k.id === keyId));
-  db.auditLogs.unshift({
-    id: crypto.randomUUID(),
-    userId,
-    action: 'apikey.revoked',
-    resourceType: 'api_key',
-    resourceId: keyId,
-    detail: 'Revoked API key',
-    createdAt: new Date().toISOString(),
+export async function revokeApiKeyForUser(
+  userId: string,
+  keyId: string
+): Promise<boolean> {
+  return withWriteLock((db) => {
+    const existed = db.apiKeys.some((k) => k.userId === userId && k.id === keyId);
+    if (!existed) return false;
+    db.apiKeys = db.apiKeys.filter((k) => !(k.userId === userId && k.id === keyId));
+    db.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      userId,
+      action: 'apikey.revoked',
+      resourceType: 'api_key',
+      resourceId: keyId,
+      detail: 'Revoked API key',
+      createdAt: new Date().toISOString(),
+    });
+    return true;
   });
-  writeDb(db);
-  return true;
 }
 
-export function findUserByApiKey(plaintextKey: string): User | null {
-  const db = ensureDb();
+export async function findUserByApiKey(plaintextKey: string): Promise<User | null> {
   const hash = crypto.createHash('sha256').update(plaintextKey).digest('hex');
+  const db = await readDb();
   const key = db.apiKeys.find((k) => k.keyHash === hash);
   if (!key) return null;
-  key.lastUsedAt = new Date().toISOString();
-  writeDb(db);
-  return db.users.find((u) => u.id === key.userId) ?? null;
+  const user = db.users.find((u) => u.id === key.userId) ?? null;
+  if (!user) return null;
+  // Best-effort lastUsedAt update without blocking fast API checks if concurrent
+  void withWriteLock((latestDb) => {
+    const target = latestDb.apiKeys.find((k) => k.keyHash === hash);
+    if (target) target.lastUsedAt = new Date().toISOString();
+  }).catch(() => {});
+  return user;
 }
 
-export function listAuditLogsForUser(userId: string): AuditLogEntry[] {
-  const db = ensureDb();
+export async function listAuditLogsForUser(userId: string): Promise<AuditLogEntry[]> {
+  const db = await readDb();
   return db.auditLogs.filter((l) => l.userId === userId).slice(0, 100);
 }

@@ -7,7 +7,6 @@ import {
 } from '@/lib/auth';
 import { createUser, getUserByEmail, toPublicUser } from '@/lib/store';
 
-// Lightweight sliding-window rate limit for signup (10 requests / 15 min per IP)
 const SIGNUP_WINDOW_MS = 15 * 60 * 1000;
 const SIGNUP_MAX_PER_WINDOW = 10;
 const signupAttempts = new Map<string, number[]>();
@@ -50,10 +49,7 @@ export async function POST(request: Request) {
     const password = body.password || '';
 
     if (fullName.length < 2) {
-      return NextResponse.json(
-        { error: 'Please enter your full name.' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Please enter your full name.' }, { status: 400 });
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json(
@@ -72,8 +68,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Prevent account enumeration: do not disclose whether an email is already registered.
-    const existing = getUserByEmail(email);
+    const existing = await getUserByEmail(email);
     if (existing) {
       return NextResponse.json(
         {
@@ -86,7 +81,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = createUser({
+    const user = await createUser({
       fullName,
       email,
       passwordHash: hashPassword(password),

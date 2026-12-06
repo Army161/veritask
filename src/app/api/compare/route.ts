@@ -14,8 +14,10 @@ export async function GET(request: Request) {
   const projectId = searchParams.get('projectId');
 
   if (beforeId && afterId) {
-    const before = getRunForUser(user.id, beforeId);
-    const after = getRunForUser(user.id, afterId);
+    const [before, after] = await Promise.all([
+      getRunForUser(user.id, beforeId),
+      getRunForUser(user.id, afterId),
+    ]);
     if (!before || !after) {
       return NextResponse.json(
         { error: 'One or both verification runs were not found.' },
@@ -26,16 +28,14 @@ export async function GET(request: Request) {
   }
 
   if (projectId) {
-    const runs = listRunsForUser(user.id, projectId);
+    const runs = await listRunsForUser(user.id, projectId);
     if (runs.length < 2) {
       return NextResponse.json(
         { error: 'At least two runs for this project are required to compare.' },
         { status: 400 }
       );
     }
-    const after = runs[0];
-    const before = runs[1];
-    return NextResponse.json({ comparison: compareRuns(before, after) });
+    return NextResponse.json({ comparison: compareRuns(runs[1], runs[0]) });
   }
 
   return NextResponse.json(

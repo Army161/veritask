@@ -8,7 +8,7 @@ export async function POST(request: Request) {
     const email = (body.email || '').trim().toLowerCase();
     const password = body.password || '';
 
-    const user = getUserByEmail(email);
+    const user = await getUserByEmail(email);
     if (!user || !verifyPassword(password, user.passwordHash)) {
       return NextResponse.json(
         { error: 'Invalid email or password.' },
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
       );
     }
 
-    appendAudit(user.id, 'auth.login', 'user', user.id, `Signed in as ${user.email}`);
+    await appendAudit(user.id, 'auth.login', 'user', user.id, `Signed in as ${user.email}`);
     const token = signSessionToken(user.id);
     const response = NextResponse.json({ user: toPublicUser(user) });
     response.cookies.set(SESSION_COOKIE, token, {

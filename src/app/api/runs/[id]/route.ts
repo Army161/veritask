@@ -16,7 +16,7 @@ export async function GET(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const { id } = await context.params;
-  const run = getRunForUser(user.id, id);
+  const run = await getRunForUser(user.id, id);
   if (!run) {
     return NextResponse.json({ error: 'Verification run not found.' }, { status: 404 });
   }
@@ -41,7 +41,7 @@ export async function PATCH(
     if (!body.findingId) {
       return NextResponse.json({ error: 'Missing findingId.' }, { status: 400 });
     }
-    const updated = updateFindingState(user.id, id, body.findingId, {
+    const updated = await updateFindingState(user.id, id, body.findingId, {
       confidence: body.confidence,
       sentToAgent: body.sentToAgent,
     });
@@ -63,7 +63,7 @@ export async function DELETE(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const { id } = await context.params;
-  const deleted = deleteRunForUser(user.id, id);
+  const deleted = await deleteRunForUser(user.id, id);
   if (!deleted) {
     return NextResponse.json({ error: 'Verification run not found.' }, { status: 404 });
   }

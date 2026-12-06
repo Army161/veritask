@@ -1,6 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { MAX_UPLOAD, scanVirtualFiles, scanZipBuffer } from './scanner';
+import {
+  MAX_UPLOAD,
+  scanGitHubRepo,
+  scanLiveUrl,
+  scanVirtualFiles,
+  scanZipBuffer,
+} from './scanner';
 import {
   getRunForUser,
   listRunsForUser,
@@ -26,6 +32,7 @@ function formatRunForAgent(run: VerificationRun) {
     run_id: run.id,
     project_id: run.projectId,
     project_name: run.projectName,
+    input_method: run.inputMethod,
     readiness_score: run.readinessScore,
     decision: run.decision,
     files_scanned: run.filesScanned,
@@ -38,6 +45,7 @@ function formatRunForAgent(run: VerificationRun) {
       medium: run.mediumCount,
       low: run.lowCount,
     },
+    target_metadata: run.targetMetadata,
     findings,
     archive_sha256: run.archiveSha256,
     receipt_commitment: run.receipt.evidenceCommitment,
@@ -46,8 +54,8 @@ function formatRunForAgent(run: VerificationRun) {
 
   const summary = [
     `VeriTask Verification Result — ${run.projectName} (run_id: ${run.id})`,
-    `Readiness: ${run.readinessScore}% | Decision: ${run.decision}`,
-    `Severity counts: ${run.criticalCount} critical, ${run.highCount} high, ${run.mediumCount} medium, ${run.lowCount} low (${run.checksPassed}/${run.checksTotal} checks passed across ${run.filesScanned} files)`,
+    `Readiness: ${run.readinessScore}% | Decision: ${run.decision} | Mode: ${run.inputMethod}`,
+    `Severity counts: ${run.criticalCount} critical, ${run.highCount} high, ${run.mediumCount} medium, ${run.lowCount} low (${run.checksPassed}/${run.checksTotal} checks passed)`,
     '',
     JSON.stringify(structured, null, 2),
   ].join('\n');
@@ -58,51 +66,31 @@ function formatRunForAgent(run: VerificationRun) {
 export function createVeriTaskMcpServer(user: User): McpServer {
   const server = new McpServer({
     name: 'veritask-ai',
-    version: '1.0.0',
+    version: '2.0.0',
   });
 
   server.registerTool(
     'veritask_scan',
     {
-      title: 'Run VeriTask Static Verification',
+      title: 'Run VeriTask 12-Agent Code Verification',
       description:
-        'Run bounded read-only static verification on a project archive (zip_base64) or list of source files (files). Never executes code or writes to disk. Returns readiness score, deployment decision, severity counts, redacted findings, AI correction prompts, and run_id.',
+        'Run bounded read-only 12-agent verification on a project archive (zip_base64) or list of source files (files). Never executes code or writes to disk. Returns readiness score, deployment decision, severity counts, redacted findings, AI correction prompts, and run_id.',
       inputSchema: {
-        project_name: z
-          .string()
-          .min(1)
-          .max(100)
-          .describe('Name of the project being verified.'),
+        project_name: z.string().min(1).max(100).describe('Name of the project being verified.'),
         zip_base64: z
           .string()
           .optional()
-          .describe(
-            'Base64-encoded ZIP archive of the project (maximum 12 MiB decoded). Provide either zip_base64 or files.'
-          ),
+          .describe('Base64-encoded ZIP archive (maximum 12 MiB decoded). Provide zip_base64 or files.'),
         files: z
-          .array(
-            z.object({
-              path: z.string().min(1).max(400),
-              content: z.string(),
-            })
-          )
+          .array(z.object({ path: z.string().min(1).max(400), content: z.string() }))
           .max(1500)
           .optional()
-          .describe(
-            'Array of { path, content } source files to verify (maximum 1,500 files). Provide either files or zip_base64.'
-          ),
+          .describe('Array of { path, content } source files (maximum 1,500 files).'),
         scope: z
           .array(z.string())
           .optional()
-          .describe(
-            `Optional list of VeriTask modules to run. Available: ${ALL_AGENTS.join(', ')}. Defaults to all.`
-          ),
-        spec: z
-          .string()
-          .optional()
-          .describe(
-            'Optional project specification or requirements text checked by VeriSpec.'
-          ),
+          .describe(`Optional VeriTask agents to run: ${ALL_AGENTS.join(', ')}. Defaults to all 12.`),
+        spec: z.string().optional().describe('Optional project specification text checked by VeriSpec.'),
       },
     },
     async (args) => {
@@ -110,12 +98,7 @@ export function createVeriTaskMcpServer(user: User): McpServer {
         if (user.verificationsUsed >= user.monthlyLimit) {
           return {
             isError: true,
-            content: [
-              {
-                type: 'text' as const,
-                text: `Monthly verification quota reached (${user.verificationsUsed}/${user.monthlyLimit}).`,
-              },
-            ],
+            content: [{ type: 'text' as const, text: `Monthly verification quota reached (${user.verificationsUsed}/${user.monthlyLimit}).` }],
           };
         }
 
@@ -124,22 +107,15 @@ export function createVeriTaskMcpServer(user: User): McpServer {
         if (!hasZip && !hasFiles) {
           return {
             isError: true,
-            content: [
-              {
-                type: 'text' as const,
-                text: 'Provide either zip_base64 or a non-empty files array.',
-              },
-            ],
+            content: [{ type: 'text' as const, text: 'Provide either zip_base64 or a non-empty files array.' }],
           };
         }
 
         const validScope: AgentName[] | undefined = Array.isArray(args.scope)
-          ? args.scope.filter((s): s is AgentName =>
-              (ALL_AGENTS as string[]).includes(s)
-            )
+          ? args.scope.filter((s): s is AgentName => (ALL_AGENTS as string[]).includes(s))
           : undefined;
 
-        const project = upsertProjectForUser(user.id, args.project_name, 'MCP Project');
+        const project = await upsertProjectForUser(user.id, args.project_name, 'MCP Project');
         let run: VerificationRun;
 
         if (hasZip && args.zip_base64) {
@@ -152,7 +128,7 @@ export function createVeriTaskMcpServer(user: User): McpServer {
             projectId: project.id,
             projectName: project.name,
             projectType: project.type,
-            inputMethod: 'zip',
+            inputMethod: 'mcp',
             selectedScope: validScope && validScope.length > 0 ? validScope : ALL_AGENTS,
             specText: args.spec,
           });
@@ -162,22 +138,92 @@ export function createVeriTaskMcpServer(user: User): McpServer {
             projectId: project.id,
             projectName: project.name,
             projectType: project.type,
-            inputMethod: 'paste',
+            inputMethod: 'mcp',
             selectedScope: validScope && validScope.length > 0 ? validScope : ALL_AGENTS,
             specText: args.spec,
           });
         }
 
-        saveRun(run);
-        const { summary } = formatRunForAgent(run);
-        return {
-          content: [{ type: 'text' as const, text: summary }],
-        };
+        await saveRun(run);
+        return { content: [{ type: 'text' as const, text: formatRunForAgent(run).summary }] };
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Verification failed.';
         return {
           isError: true,
-          content: [{ type: 'text' as const, text: `Scan error: ${message}` }],
+          content: [{ type: 'text' as const, text: `Scan error: ${err instanceof Error ? err.message : 'Verification failed.'}` }],
+        };
+      }
+    }
+  );
+
+  server.registerTool(
+    'veritask_scan_url',
+    {
+      title: 'Verify a Live Website URL',
+      description:
+        'Probe a publicly reachable website or preview URL with SSRF protection. Checks HTTPS, security headers, exposed dotfiles, live routes, DOM WCAG accessibility, TTFB latency, and SEO/deployment readiness.',
+      inputSchema: {
+        url: z.string().min(4).describe('Public website URL (e.g. https://example.com).'),
+        project_name: z.string().max(100).optional().describe('Optional project name.'),
+        crawl_links: z.boolean().optional().describe('Crawl up to 6 discovered internal links (default true).'),
+        spec: z.string().optional().describe('Optional requirements checklist verified against rendered page.'),
+      },
+    },
+    async (args) => {
+      try {
+        const name = args.project_name?.trim() || args.url.replace(/^https?:\/\//, '').split('/')[0];
+        const project = await upsertProjectForUser(user.id, name, 'Live Website');
+        const run = await scanLiveUrl(
+          { url: args.url, crawlLinks: args.crawl_links ?? true, probeSensitive: true },
+          {
+            userId: user.id,
+            projectId: project.id,
+            projectName: project.name,
+            projectType: 'Live Website',
+            specText: args.spec,
+          }
+        );
+        await saveRun(run);
+        return { content: [{ type: 'text' as const, text: formatRunForAgent(run).summary }] };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: `URL scan error: ${err instanceof Error ? err.message : 'Failed.'}` }],
+        };
+      }
+    }
+  );
+
+  server.registerTool(
+    'veritask_scan_github',
+    {
+      title: 'Verify a GitHub Repository',
+      description:
+        'Download a public GitHub repository archive in memory and run the full 12-agent VeriTask verification suite.',
+      inputSchema: {
+        repo: z.string().min(3).describe('GitHub repository slug or URL (e.g. owner/repo).'),
+        branch: z.string().optional().describe('Optional branch name (defaults to default branch).'),
+        project_name: z.string().max(100).optional().describe('Optional project name.'),
+      },
+    },
+    async (args) => {
+      try {
+        const name = args.project_name?.trim() || args.repo;
+        const project = await upsertProjectForUser(user.id, name, 'GitHub Repository');
+        const run = await scanGitHubRepo(
+          { repoInput: args.repo, branch: args.branch },
+          {
+            userId: user.id,
+            projectId: project.id,
+            projectName: project.name,
+            projectType: 'GitHub Repository',
+          }
+        );
+        await saveRun(run);
+        return { content: [{ type: 'text' as const, text: formatRunForAgent(run).summary }] };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: `GitHub scan error: ${err instanceof Error ? err.message : 'Failed.'}` }],
         };
       }
     }
@@ -187,29 +233,20 @@ export function createVeriTaskMcpServer(user: User): McpServer {
     'veritask_get_run',
     {
       title: 'Get Verification Run Report',
-      description:
-        'Retrieve the full verification report for a specific run_id belonging to the authenticated user.',
+      description: 'Retrieve the full verification report for a specific run_id belonging to the authenticated user.',
       inputSchema: {
         run_id: z.string().min(1).describe('The verification run ID to fetch.'),
       },
     },
     async (args) => {
-      const run = getRunForUser(user.id, args.run_id);
+      const run = await getRunForUser(user.id, args.run_id);
       if (!run) {
         return {
           isError: true,
-          content: [
-            {
-              type: 'text' as const,
-              text: `Verification run "${args.run_id}" not found for this account.`,
-            },
-          ],
+          content: [{ type: 'text' as const, text: `Verification run "${args.run_id}" not found for this account.` }],
         };
       }
-      const { summary } = formatRunForAgent(run);
-      return {
-        content: [{ type: 'text' as const, text: summary }],
-      };
+      return { content: [{ type: 'text' as const, text: formatRunForAgent(run).summary }] };
     }
   );
 
@@ -217,25 +254,19 @@ export function createVeriTaskMcpServer(user: User): McpServer {
     'veritask_list_runs',
     {
       title: 'List Recent Verification Runs',
-      description:
-        'List recent VeriTask verification runs for the authenticated user.',
+      description: 'List recent VeriTask verification runs for the authenticated user.',
       inputSchema: {
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(50)
-          .optional()
-          .describe('Maximum number of runs to return (default 10, max 50).'),
+        limit: z.number().int().min(1).max(50).optional().describe('Maximum number of runs (default 10, max 50).'),
       },
     },
     async (args) => {
       const limit = Math.min(50, Math.max(1, args.limit ?? 10));
-      const runs = listRunsForUser(user.id).slice(0, limit);
+      const runs = (await listRunsForUser(user.id)).slice(0, limit);
       const compact = runs.map((r) => ({
         run_id: r.id,
         project_id: r.projectId,
         project_name: r.projectName,
+        input_method: r.inputMethod,
         project_version: r.projectVersion,
         created_at: r.createdAt,
         readiness_score: r.readinessScore,
@@ -248,12 +279,11 @@ export function createVeriTaskMcpServer(user: User): McpServer {
         },
         files_scanned: r.filesScanned,
       }));
-      const header = `Found ${compact.length} recent verification run(s).`;
       return {
         content: [
           {
             type: 'text' as const,
-            text: `${header}\n\n${JSON.stringify(compact, null, 2)}`,
+            text: `Found ${compact.length} recent verification run(s).\n\n${JSON.stringify(compact, null, 2)}`,
           },
         ],
       };

@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Copy,
   Info,
   KeyRound,
+  Play,
   Plug,
   Plus,
   Terminal,
@@ -27,12 +29,16 @@ export default function IntegrationsPage() {
   const [keys, setKeys] = useState<KeyItem[]>([]);
   const [newKeyName, setNewKeyName] = useState('');
   const [createdPlaintext, setCreatedPlaintext] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [keyError, setKeyError] = useState('');
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTestResult, setKeyTestResult] = useState<string | null>(null);
   const [activeClient, setActiveClient] = useState<ClientTab>('claude-code');
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2400);
+    setTimeout(() => setToast(null), 2600);
   };
 
   const loadKeys = useCallback(async () => {
@@ -47,19 +53,71 @@ export default function IntegrationsPage() {
     void loadKeys();
   }, [loadKeys]);
 
-  async function handleCreateKey(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch('/api/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newKeyName || 'CLI / MCP Token' }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { plaintextKey: string };
+  async function handleCreateKey(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (creating) return;
+    setKeyError('');
+    setKeyTestResult(null);
+    setCreating(true);
+    try {
+      const res = await fetch('/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newKeyName.trim() || 'CLI / MCP Token' }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        plaintextKey?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.plaintextKey) {
+        setKeyError(data.error || `Could not generate API key (HTTP ${res.status}).`);
+        return;
+      }
       setCreatedPlaintext(data.plaintextKey);
       setNewKeyName('');
       await loadKeys();
-      showToast('API key generated — copy it now (shown once)');
+      showToast('Real API key generated — copy it now (shown once)');
+    } catch {
+      setKeyError('Network error while generating API key.');
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleTestLiveKey() {
+    if (!createdPlaintext) return;
+    setTestingKey(true);
+    setKeyTestResult(null);
+    try {
+      const res = await fetch('/api/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${createdPlaintext}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/list',
+          params: {},
+        }),
+      });
+      const data = (await res.json()) as {
+        result?: { tools?: { name: string }[] };
+        error?: string;
+      };
+      if (res.ok && data.result?.tools) {
+        const names = data.result.tools.map((t) => t.name).join(', ');
+        setKeyTestResult(`LIVE 200 OK — Authenticated with /api/mcp! Available tools: ${names}`);
+        await loadKeys();
+      } else {
+        setKeyTestResult(`HTTP ${res.status} — ${data.error || 'Auth check failed'}`);
+      }
+    } catch {
+      setKeyTestResult('Network error testing MCP endpoint.');
+    } finally {
+      setTestingKey(false);
     }
   }
 
@@ -79,10 +137,8 @@ export default function IntegrationsPage() {
   }
 
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8766';
+    typeof window !== 'undefined' ? window.location.origin : 'https://veritask-lac.vercel.app';
   const mcpEndpoint = `${origin}/api/mcp`;
-
-  // Always use placeholder in copyable configs so secrets are never embedded in snippets
   const KEY_PLACEHOLDER = 'YOUR_VERITASK_API_KEY';
 
   const claudeCodeCli = `claude mcp add --transport http veritask ${mcpEndpoint} --header "Authorization: Bearer ${KEY_PLACEHOLDER}"`;
@@ -154,19 +210,19 @@ export default function IntegrationsPage() {
         <div>
           <h1 className="text-2xl font-bold text-white">Integrations, API &amp; MCP Server</h1>
           <p className="text-xs text-[#A2AFC0] mt-1">
-            Connect Claude Code, Claude Desktop, Cursor, or CI/CD pipelines to VeriTask using Streamable HTTP MCP (<code className="font-mono text-[#25E3A2]">/api/mcp</code>) or the local stdio bridge (<code className="font-mono text-[#25E3A2]">packages/veritask-mcp</code>).
+            Generate real scoped API keys and connect Claude Code, Claude Desktop, Cursor, or CI/CD to Streamable HTTP MCP (<code className="font-mono text-[#25E3A2]">/api/mcp</code>) or the local stdio bridge.
           </p>
         </div>
 
         {/* API Keys */}
         <div className="vt-card p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="h-5 w-5 text-[#25E3A2]" />
               <h2 className="text-base font-bold text-white">API Keys</h2>
             </div>
             <span className="text-[11px] text-[#A2AFC0]">
-              Stored as SHA-256 hash only · Shown once on creation
+              Stored as SHA-256 hash only · Durable cloud persistence · Shown once on creation
             </span>
           </div>
 
@@ -180,22 +236,33 @@ export default function IntegrationsPage() {
             />
             <button
               type="submit"
+              disabled={creating}
               className="vt-btn-primary px-4 py-2 text-xs inline-flex items-center gap-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Generate API Key</span>
+              <span>{creating ? 'Generating…' : 'Generate API Key'}</span>
             </button>
           </form>
 
+          {keyError && (
+            <div className="rounded-xl border border-[#FF6977]/45 bg-[#FF6977]/10 px-4 py-3 text-xs text-[#FF6977] flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{keyError}</span>
+            </div>
+          )}
+
           {createdPlaintext && (
-            <div className="rounded-xl border border-[#25E3A2]/50 bg-[#10382F]/50 p-4 space-y-2 text-xs">
+            <div className="rounded-xl border border-[#25E3A2]/50 bg-[#10382F]/50 p-4 space-y-3 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-[#25E3A2]">
-                  Copy your new API key now — it is hashed on disk and will never be shown again after you leave or reload this page:
+                  Copy your new API key now — it is stored strictly as a SHA-256 hash and will never be shown again after reload:
                 </span>
                 <button
                   type="button"
-                  onClick={() => setCreatedPlaintext(null)}
+                  onClick={() => {
+                    setCreatedPlaintext(null);
+                    setKeyTestResult(null);
+                  }}
                   className="text-[11px] text-[#A2AFC0] hover:text-white underline shrink-0"
                 >
                   Hide
@@ -214,6 +281,20 @@ export default function IntegrationsPage() {
                 >
                   <Copy className="h-4 w-4" />
                 </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={testingKey}
+                  onClick={handleTestLiveKey}
+                  className="vt-btn-secondary px-3.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1.5 border-[#25E3A2]/50 text-[#25E3A2]"
+                >
+                  <Play className="h-3 w-3" />
+                  <span>{testingKey ? 'Testing against /api/mcp…' : 'Test Key Live on /api/mcp'}</span>
+                </button>
+                {keyTestResult && (
+                  <span className="text-[11px] font-mono text-[#D1FAE5]">{keyTestResult}</span>
+                )}
               </div>
             </div>
           )}
@@ -252,6 +333,8 @@ export default function IntegrationsPage() {
                 <h2 className="text-base font-bold text-white">MCP Client Setup</h2>
                 <p className="text-xs text-[#A2AFC0]">
                   Tools exposed: <code className="font-mono text-[#CBD5E1]">veritask_scan</code>,{' '}
+                  <code className="font-mono text-[#CBD5E1]">veritask_scan_url</code>,{' '}
+                  <code className="font-mono text-[#CBD5E1]">veritask_scan_github</code>,{' '}
                   <code className="font-mono text-[#CBD5E1]">veritask_get_run</code>,{' '}
                   <code className="font-mono text-[#CBD5E1]">veritask_list_runs</code> (and{' '}
                   <code className="font-mono text-[#CBD5E1]">veritask_scan_folder</code> on stdio).
@@ -407,7 +490,7 @@ export default function IntegrationsPage() {
           <div className="rounded-xl border border-[#2D3B4D] bg-[#0D1522] p-3.5 flex items-start gap-2.5 text-xs text-[#A2AFC0]">
             <Info className="h-4 w-4 text-[#25E3A2] shrink-0 mt-0.5" />
             <span>
-              Note: <strong className="text-white">claude.ai web connectors cannot reach 127.0.0.1</strong>. Use Claude Code, Claude Desktop, or Cursor locally, or deploy VeriTask publicly for web-based connectors.
+              Note: <strong className="text-white">claude.ai web connectors cannot reach 127.0.0.1</strong>. Use this public HTTPS endpoint (<code className="font-mono text-[#25E3A2]">{mcpEndpoint}</code>) for remote connectors, or Claude Code / Desktop / Cursor locally.
             </span>
           </div>
         </div>

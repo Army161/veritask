@@ -27,6 +27,18 @@ export const ALL_AGENTS: AgentName[] = [
   'VeriProof',
 ];
 
+export type InputMethod =
+  | 'zip'
+  | 'folder'
+  | 'paste'
+  | 'url'
+  | 'screenshots'
+  | 'spec'
+  | 'github'
+  | 'mcp'
+  | 'preview'
+  | 'fixture';
+
 export type Severity = 'critical' | 'high' | 'medium' | 'low';
 
 export type AgentStatus =
@@ -44,6 +56,24 @@ export type DeploymentDecision =
   | 'review_required'
   | 'conditionally_recommended'
   | 'limited_checks_no_findings';
+
+export interface AgentSkillSpec {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface AgentDefinition {
+  name: AgentName;
+  role: string;
+  category: string;
+  version: string;
+  description: string;
+  systemInstructions: string;
+  skills: AgentSkillSpec[];
+  tools: string[];
+  supportedInputs: InputMethod[];
+}
 
 export interface Finding {
   id: string;
@@ -65,11 +95,14 @@ export interface Finding {
 
 export interface AgentRunResult {
   name: AgentName;
+  role: string;
   description: string;
+  skillsExecuted: string[];
   tools: string[];
   status: AgentStatus;
   checksRun: number;
   findings: number;
+  durationMs: number;
   note: string;
 }
 
@@ -77,7 +110,7 @@ export interface CategoryScore {
   key: string;
   label: string;
   agent: AgentName;
-  score: number | null; // null when not_run
+  score: number | null;
   status: AgentStatus;
   passedChecks: number;
   failedChecks: number;
@@ -86,8 +119,36 @@ export interface CategoryScore {
 export interface EvidenceEvent {
   timestamp: string;
   level: 'info' | 'success' | 'warning' | 'error';
+  agent?: AgentName;
   title: string;
   detail: string;
+}
+
+export interface TargetMetadata {
+  url?: string;
+  finalUrl?: string;
+  httpStatus?: number;
+  ttfbMs?: number;
+  totalLoadMs?: number;
+  htmlBytes?: number;
+  crawledRoutes?: { path: string; status: number; latencyMs: number }[];
+  securityHeaders?: Record<string, string | null>;
+  githubRepo?: string;
+  githubBranch?: string;
+  githubCommitSha?: string;
+  screenshots?: {
+    name: string;
+    format: string;
+    width: number;
+    height: number;
+    bytes: number;
+    viewportLabel: string;
+    sha256: string;
+  }[];
+  previewUrl?: string;
+  productionUrl?: string;
+  specRequirementsTotal?: number;
+  specRequirementsMatched?: number;
 }
 
 export interface VerificationReceipt {
@@ -104,7 +165,7 @@ export interface VerificationReceipt {
   scannedManifestSha256: string;
   evidenceCommitment: string;
   signature: string;
-  evaluatorStatus: 'verified_limited_static' | 'issues_detected';
+  evaluatorStatus: 'verified_limited_static' | 'verified_live_probe' | 'issues_detected';
   disclaimer: string;
 }
 
@@ -115,7 +176,7 @@ export interface VerificationRun {
   projectName: string;
   projectType: string;
   projectVersion: string;
-  inputMethod: 'zip' | 'folder' | 'paste' | 'fixture';
+  inputMethod: InputMethod;
   isSampleFixture: boolean;
   schemaVersion: number;
   createdAt: string;
@@ -140,6 +201,7 @@ export interface VerificationRun {
   agents: AgentRunResult[];
   categories: CategoryScore[];
   evidenceStream: EvidenceEvent[];
+  targetMetadata?: TargetMetadata;
   limitations: string[];
   receipt: VerificationReceipt;
 }

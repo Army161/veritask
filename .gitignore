@@ -46,3 +46,6 @@ next-env.d.ts
 apps/web/.data/
 *.key
 e2e/*.json
+
+.vercel
+.env*

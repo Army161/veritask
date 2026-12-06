@@ -41,15 +41,15 @@ async function rpc(method: string, params: Record<string, unknown>, apiKey?: str
 async function main() {
   // Ensure a dedicated test user & ephemeral API key
   const testEmail = 'mcp-e2e-tester@veritask.local';
-  let user = getUserByEmail(testEmail);
+  let user = await getUserByEmail(testEmail);
   if (!user) {
-    user = createUser({
+    user = await createUser({
       fullName: 'MCP E2E Tester',
       email: testEmail,
       passwordHash: hashPassword('McpTest#2026!'),
     });
   }
-  const { record: keyRecord, plaintextKey } = createApiKeyForUser(user.id, 'E2E MCP Test Key');
+  const { record: keyRecord, plaintextKey } = await createApiKeyForUser(user.id, 'E2E MCP Test Key');
 
   try {
     // 1. F6: GET /api/health (no auth)
@@ -276,7 +276,7 @@ async function main() {
 
     console.log('\nAll VeriTask MCP & API hardening E2E tests passed!');
   } finally {
-    revokeApiKeyForUser(user.id, keyRecord.id);
+    await revokeApiKeyForUser(user.id, keyRecord.id);
   }
 }
 

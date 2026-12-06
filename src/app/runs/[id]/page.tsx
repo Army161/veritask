@@ -710,12 +710,86 @@ function RunReportContent() {
                   </span>
                 </div>
                 <div className="pt-1">
-                  <div className="text-[#A2AFC0] mb-1">Archive SHA-256</div>
+                  <div className="text-[#A2AFC0] mb-1">Archive / Target SHA-256</div>
                   <div className="font-mono text-[10px] text-[#25E3A2] break-all bg-[#0D1522] p-2 rounded border border-[#2D3B4D]/60">
                     {run.archiveSha256}
                   </div>
                 </div>
               </div>
+
+              {/* Live Target Telemetry Card (URL, GitHub, Screenshots, Preview, Spec) */}
+              {run.targetMetadata && (
+                <div className="vt-card p-5 space-y-3 text-xs">
+                  <h3 className="font-bold text-sm text-white">Live Target Evidence</h3>
+                  {run.targetMetadata.finalUrl && (
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between">
+                        <span className="text-[#A2AFC0]">Verified URL</span>
+                        <span className="font-mono text-[#25E3A2] truncate max-w-[180px]">
+                          {run.targetMetadata.finalUrl}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#A2AFC0]">HTTP Status / TTFB</span>
+                        <span className="font-mono text-white">
+                          HTTP {run.targetMetadata.httpStatus} · {run.targetMetadata.ttfbMs} ms
+                        </span>
+                      </div>
+                      {run.targetMetadata.crawledRoutes && run.targetMetadata.crawledRoutes.length > 0 && (
+                        <div className="pt-1 border-t border-[#2D3B4D]/50 space-y-1">
+                          <div className="text-[#A2AFC0]">Crawled Routes</div>
+                          {run.targetMetadata.crawledRoutes.map((r) => (
+                            <div key={r.path} className="flex justify-between font-mono text-[11px]">
+                              <span className="text-[#CBD5E1] truncate">{r.path}</span>
+                              <span className={r.status >= 200 && r.status < 400 ? 'text-[#25E3A2]' : 'text-[#FF6977]'}>
+                                {r.status} ({r.latencyMs}ms)
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {run.targetMetadata.githubRepo && (
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between">
+                        <span className="text-[#A2AFC0]">GitHub Repo</span>
+                        <span className="font-mono text-[#25E3A2]">{run.targetMetadata.githubRepo}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#A2AFC0]">Branch / Commit</span>
+                        <span className="font-mono text-white">
+                          {run.targetMetadata.githubBranch}@{run.targetMetadata.githubCommitSha?.slice(0, 7)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {run.targetMetadata.screenshots && run.targetMetadata.screenshots.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[#A2AFC0]">Parsed Screenshots</div>
+                      {run.targetMetadata.screenshots.map((s) => (
+                        <div key={s.sha256} className="flex justify-between font-mono text-[11px]">
+                          <span className="text-[#CBD5E1] truncate max-w-[140px]">{s.name}</span>
+                          <span className="text-[#25E3A2]">
+                            {s.format} {s.width}×{s.height}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {run.targetMetadata.specRequirementsTotal !== undefined && (
+                    <div className="flex justify-between">
+                      <span className="text-[#A2AFC0]">Spec Coverage</span>
+                      <span className="font-mono text-[#25E3A2]">
+                        {run.targetMetadata.specRequirementsMatched} / {run.targetMetadata.specRequirementsTotal} matched
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="vt-card p-5 space-y-3 text-xs">
                 <h3 className="font-bold text-sm text-white">Next steps</h3>
