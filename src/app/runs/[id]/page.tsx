@@ -39,6 +39,7 @@ function RunReportContent() {
   const [severityFilter, setSeverityFilter] = useState<'all' | Severity>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -161,10 +162,11 @@ function RunReportContent() {
 
   async function handleDeleteRun() {
     if (!run) return;
-    if (!window.confirm(`Delete this verification run for "${run.projectName}"?`)) return;
     const res = await fetch(`/api/runs/${run.id}`, { method: 'DELETE' });
     if (res.ok) {
       router.push('/history');
+    } else {
+      showToast('Failed to delete verification run');
     }
   }
 
@@ -287,15 +289,34 @@ function RunReportContent() {
               <span>Export JSON</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleDeleteRun}
-              className="vt-btn-secondary p-2 text-[#A2AFC0] hover:text-[#FF6977]"
-              title="Delete verification run"
-              aria-label="Delete verification run"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {confirmDelete ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleDeleteRun}
+                  className="rounded-lg bg-[#FF6977] px-3 py-2 text-xs font-bold text-[#0B111D]"
+                >
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="vt-btn-secondary px-2.5 py-2 text-xs"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="vt-btn-secondary p-2 text-[#A2AFC0] hover:text-[#FF6977]"
+                title="Delete verification run"
+                aria-label="Delete verification run"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -359,8 +380,8 @@ function RunReportContent() {
                   </div>
                 </div>
 
-                {/* Severity Counters */}
-                <div className="md:col-span-3 grid grid-cols-2 gap-2 text-xs">
+                {/* Severity Counters (all 5: Critical, High, Medium, Low, Passed) */}
+                <div className="md:col-span-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-2 text-xs">
                   <div className="rounded-lg border border-[#FF6977]/30 bg-[#FF6977]/10 p-2 text-center">
                     <div className="text-lg font-bold text-[#FF6977]">{run.criticalCount}</div>
                     <div className="text-[10px] text-[#A2AFC0]">Critical</div>
@@ -373,9 +394,13 @@ function RunReportContent() {
                     <div className="text-lg font-bold text-[#F4D06B]">{run.mediumCount}</div>
                     <div className="text-[10px] text-[#A2AFC0]">Medium</div>
                   </div>
-                  <div className="rounded-lg border border-[#25E3A2]/30 bg-[#25E3A2]/10 p-2 text-center">
+                  <div className="rounded-lg border border-[#B2BFCD]/30 bg-[#B2BFCD]/10 p-2 text-center">
+                    <div className="text-lg font-bold text-[#B2BFCD]">{run.lowCount}</div>
+                    <div className="text-[10px] text-[#A2AFC0]">Low</div>
+                  </div>
+                  <div className="col-span-2 rounded-lg border border-[#25E3A2]/30 bg-[#25E3A2]/10 p-2 text-center">
                     <div className="text-lg font-bold text-[#25E3A2]">{run.checksPassed}</div>
-                    <div className="text-[10px] text-[#A2AFC0]">Passed</div>
+                    <div className="text-[10px] text-[#A2AFC0]">Checks Passed</div>
                   </div>
                 </div>
 

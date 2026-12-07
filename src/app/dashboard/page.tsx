@@ -39,10 +39,14 @@ interface ProjectSummary {
 }
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [runs, setRuns] = useState<VerificationRun[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void refreshUser();
+  }, [refreshUser]);
 
   useEffect(() => {
     async function load() {
@@ -72,6 +76,7 @@ export default function DashboardPage() {
     (sum, p) => sum + (p.latestRun?.criticalCount ?? 0),
     0
   );
+  const runsWithCriticals = runs.filter((r) => r.criticalCount > 0).length;
   const avgScore =
     projects.filter((p) => p.latestRun).length > 0
       ? Math.round(
@@ -159,7 +164,11 @@ export default function DashboardPage() {
               {openCritical}
             </div>
             <p className="mt-1 text-xs text-[#A2AFC0]">
-              {openCritical > 0 ? 'Blocking deployment gate' : 'No critical blockers'}
+              {openCritical > 0
+                ? 'Blocking deployment gate'
+                : runsWithCriticals > 0
+                  ? `${runsWithCriticals} prior run(s) had criticals`
+                  : 'No critical blockers'}
             </p>
           </div>
         </div>
@@ -308,6 +317,11 @@ export default function DashboardPage() {
                                   {lr.mediumCount}M
                                 </span>
                               )}
+                              {lr.lowCount > 0 && (
+                                <span className="text-xs font-mono text-[#B2BFCD]">
+                                  {lr.lowCount}L
+                                </span>
+                              )}
                               {lr.criticalCount === 0 &&
                                 lr.highCount === 0 &&
                                 lr.mediumCount === 0 &&
@@ -356,6 +370,68 @@ export default function DashboardPage() {
             </div>
           )}
         </div>
+
+        {/* Recent Verification Runs (all runs visible across all modes/projects) */}
+        {runs.length > 0 && (
+          <div className="vt-card overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#2D3B4D]/70">
+              <div>
+                <h2 className="text-base font-bold text-white">Recent Verification Runs</h2>
+                <p className="text-xs text-[#A2AFC0]">
+                  Individual scan history across all intake modes so vulnerable runs remain visible even after newer scans.
+                </p>
+              </div>
+              <Link href="/history" className="text-xs font-semibold text-[#25E3A2] hover:underline">
+                Full history →
+              </Link>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#2D3B4D]/60 bg-[#0D1522] uppercase tracking-wider text-[#A2AFC0]">
+                  <tr>
+                    <th className="px-5 py-2.5">Project</th>
+                    <th className="px-5 py-2.5">Mode</th>
+                    <th className="px-5 py-2.5">Readiness</th>
+                    <th className="px-5 py-2.5">Findings (C/H/M/L)</th>
+                    <th className="px-5 py-2.5">Duration</th>
+                    <th className="px-5 py-2.5 text-right">Report</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#2D3B4D]/50">
+                  {runs.slice(0, 8).map((r) => (
+                    <tr key={r.id} className="hover:bg-[#182639]/40">
+                      <td className="px-5 py-3 font-semibold text-white">
+                        {r.projectName}
+                        <span className="ml-2 font-mono text-[10px] text-[#A2AFC0]">
+                          {r.projectType}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-[#CBD5E1]">{r.inputMethod}</td>
+                      <td className="px-5 py-3 font-mono font-bold text-[#25E3A2]">
+                        {r.readinessScore}%
+                      </td>
+                      <td className="px-5 py-3 font-mono">
+                        <span className="text-[#FF6977]">{r.criticalCount}C</span>{' '}
+                        <span className="text-[#FFAD65]">{r.highCount}H</span>{' '}
+                        <span className="text-[#F4D06B]">{r.mediumCount}M</span>{' '}
+                        <span className="text-[#B2BFCD]">{r.lowCount}L</span>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-[#A2AFC0]">{r.durationMs} ms</td>
+                      <td className="px-5 py-3 text-right">
+                        <Link
+                          href={`/runs/${r.id}`}
+                          className="vt-btn-secondary px-3 py-1 text-[11px] font-semibold"
+                        >
+                          Open
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </AppShell>
   );

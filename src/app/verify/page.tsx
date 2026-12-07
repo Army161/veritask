@@ -35,6 +35,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { useAuth } from '@/components/AuthProvider';
 import { ReadinessRing } from '@/components/ReadinessRing';
 import { AGENT_REGISTRY } from '@/lib/agents/registry';
 import { ALL_AGENTS, type AgentName, type VerificationRun } from '@/lib/types';
@@ -92,14 +93,16 @@ interface ScreenshotUpload {
 function VerifyProjectContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshUser } = useAuth();
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
   const specFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [projectName, setProjectName] = useState(searchParams.get('project') || '');
+  const [nameManuallyEdited, setNameManuallyEdited] = useState(Boolean(searchParams.get('project')));
   const [projectType, setProjectType] = useState(
-    searchParams.get('type') || 'Web App (Next.js / TypeScript)'
+    searchParams.get('type') || 'Auto-detect (Recommended)'
   );
   const [projectVersion, setProjectVersion] = useState('v1.0.0');
   const [inputMode, setInputMode] = useState<IntakeMode>(
@@ -233,9 +236,21 @@ function VerifyProjectContent() {
   async function handleScreenshotSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files) return;
+    setError('');
+    const allowedMime = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const allowedExt = /\.(png|jpe?g|webp)$/i;
+    const rejected: string[] = [];
     const next: ScreenshotUpload[] = [];
+
     for (const file of Array.from(files).slice(0, 10)) {
-      if (file.size > 5 * 1024 * 1024) continue;
+      if (!allowedExt.test(file.name) || (file.type && !allowedMime.has(file.type))) {
+        rejected.push(file.name);
+        continue;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        rejected.push(`${file.name} (> 5 MiB)`);
+        continue;
+      }
       const base64 = await new Promise<string>((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
@@ -248,10 +263,43 @@ function VerifyProjectContent() {
         bytes: file.size,
       });
     }
-    setScreenshots((prev) => [...prev, ...next].slice(0, 10));
-    if (!projectName && next.length > 0) {
-      setProjectName('UI Design Review');
+
+    if (rejected.length > 0) {
+      setError(
+        `Rejected unsupported screenshot file(s): ${rejected.join(', ')}. Upload PNG, JPEG, or WebP images only (max 5 MiB each).`
+      );
     }
+    if (next.length > 0) {
+      setScreenshots((prev) => [...prev, ...next].slice(0, 10));
+      if (!nameManuallyEdited && !projectName) {
+        setProjectName('UI Design Review');
+      }
+    }
+    e.target.value = '';
+  }
+
+  function resetForNewScan() {
+    setPhase('setup');
+    setCompletedRun(null);
+    setError('');
+    setProjectName('');
+    setNameManuallyEdited(false);
+    setProjectType('Auto-detect (Recommended)');
+    setProjectVersion('v1.0.0');
+    setZipFile(null);
+    setFolderFiles([]);
+    setScreenshots([]);
+    setWebsiteUrl('');
+    setPreviewUrl('');
+    setProductionUrl('');
+    setGithubRepo('');
+    setGithubBranch('');
+    setGithubToken('');
+    setSpecText('');
+    setAttachSpec(false);
+    if (zipInputRef.current) zipInputRef.current.value = '';
+    if (folderInputRef.current) folderInputRef.current.value = '';
+    if (screenshotInputRef.current) screenshotInputRef.current.value = '';
   }
 
   async function handleSpecFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -459,6 +507,7 @@ function VerifyProjectContent() {
 
       setCompletedRun(data.run);
       setPhase('complete');
+      void refreshUser();
     } catch {
       setError('Network error during verification.');
       setPhase('setup');
@@ -578,10 +627,7 @@ function VerifyProjectContent() {
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setPhase('setup');
-                  setCompletedRun(null);
-                }}
+                onClick={resetForNewScan}
                 className="vt-btn-secondary px-4 py-2.5 text-sm font-semibold"
               >
                 New Scan
@@ -619,6 +665,9 @@ function VerifyProjectContent() {
                       </span>
                       <span className="rounded-md bg-[#F4D06B]/15 px-2.5 py-1 text-[#F4D06B] font-semibold">
                         {completedRun.mediumCount} Medium
+                      </span>
+                      <span className="rounded-md bg-[#B2BFCD]/15 px-2.5 py-1 text-[#B2BFCD] font-semibold">
+                        {completedRun.lowCount} Low
                       </span>
                       <span className="rounded-md bg-[#25E3A2]/15 px-2.5 py-1 text-[#25E3A2] font-semibold">
                         {completedRun.checksPassed} Passed
@@ -759,8 +808,11 @@ function VerifyProjectContent() {
                     type="text"
                     maxLength={100}
                     value={projectName}
-                    onChange={(e) => setProjectName(e.target.value)}
-                    placeholder="My SaaS Application (auto-filled from URL or repo)"
+                    onChange={(e) => {
+                      setProjectName(e.target.value);
+                      setNameManuallyEdited(e.target.value.trim().length > 0);
+                    }}
+                    placeholder="My SaaS Application (auto-filled from ZIP, URL, or repo)"
                     className="vt-input w-full px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -774,6 +826,7 @@ function VerifyProjectContent() {
                     onChange={(e) => setProjectType(e.target.value)}
                     className="vt-input w-full px-3 py-2.5 text-sm"
                   >
+                    <option>Auto-detect (Recommended)</option>
                     <option>Web App (Next.js / TypeScript)</option>
                     <option>Full-Stack SaaS</option>
                     <option>Live Website / Landing Page</option>
@@ -882,7 +935,7 @@ function VerifyProjectContent() {
                       onChange={(e) => {
                         const file = e.target.files?.[0] ?? null;
                         setZipFile(file);
-                        if (file && !projectName) {
+                        if (file && !nameManuallyEdited) {
                           setProjectName(file.name.replace(/\.zip$/i, ''));
                         }
                       }}

@@ -36,6 +36,7 @@ function ProjectsContent() {
   const searchParams = useSearchParams();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [query, setQuery] = useState(searchParams.get('q') || '');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -55,15 +56,9 @@ function ProjectsContent() {
   }, [load]);
 
   async function handleDelete(project: ProjectItem) {
-    if (
-      !window.confirm(
-        `Permanently delete "${project.name}" and all ${project.runCount} verification run(s)?`
-      )
-    ) {
-      return;
-    }
     const res = await fetch(`/api/projects?id=${project.id}`, { method: 'DELETE' });
     if (res.ok) {
+      setConfirmDeleteId(null);
       setProjects((prev) => prev.filter((p) => p.id !== project.id));
     }
   }
@@ -124,15 +119,34 @@ function ProjectsContent() {
                         {p.type} · {p.runCount} run(s)
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(p)}
-                      className="p-1.5 rounded-lg text-[#A2AFC0] hover:text-[#FF6977] hover:bg-[#FF6977]/10"
-                      title="Delete project"
-                      aria-label={`Delete ${p.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {confirmDeleteId === p.id ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(p)}
+                          className="rounded-md bg-[#FF6977] px-2 py-1 text-[11px] font-bold text-[#0B111D]"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded-md border border-[#2D3B4D] px-2 py-1 text-[11px] text-[#A2AFC0]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(p.id)}
+                        className="p-1.5 rounded-lg text-[#A2AFC0] hover:text-[#FF6977] hover:bg-[#FF6977]/10"
+                        title="Delete project"
+                        aria-label={`Delete ${p.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
 
                   {p.latestRun && (

@@ -399,9 +399,17 @@ export default function LandingPage() {
             <Code2 className="h-4 w-4 text-[#25E3A2]" />
             <span>VeriTask AI · Independent Project Verification · Local V1</span>
           </div>
-          <p>
-            Static verification provides deterministic evidence for measured checks — never a universal bug-free guarantee.
-          </p>
+          <div className="flex items-center gap-4">
+            <Link href="/terms" className="hover:text-white">
+              Terms
+            </Link>
+            <Link href="/privacy" className="hover:text-white">
+              Privacy
+            </Link>
+            <span>
+              Static verification provides deterministic evidence for measured checks — never a universal bug-free guarantee.
+            </span>
+          </div>
         </div>
       </footer>
     </div>

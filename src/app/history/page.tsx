@@ -9,6 +9,7 @@ import type { VerificationRun } from '@/lib/types';
 
 export default function HistoryPage() {
   const [runs, setRuns] = useState<VerificationRun[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -27,9 +28,9 @@ export default function HistoryPage() {
   }, []);
 
   async function handleDelete(runId: string) {
-    if (!window.confirm('Delete this verification run permanently?')) return;
     const res = await fetch(`/api/runs/${runId}`, { method: 'DELETE' });
     if (res.ok) {
+      setConfirmDeleteId(null);
       setRuns((prev) => prev.filter((r) => r.id !== runId));
     }
   }
@@ -108,14 +109,33 @@ export default function HistoryPage() {
                         >
                           Open Report
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(r.id)}
-                          className="p-1.5 text-[#A2AFC0] hover:text-[#FF6977]"
-                          aria-label="Delete run"
-                        >
-                          <Trash2 className="h-3.5 w-3.5 inline" />
-                        </button>
+                        {confirmDeleteId === r.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(r.id)}
+                              className="rounded bg-[#FF6977] px-2 py-1 text-[11px] font-bold text-[#0B111D]"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="rounded border border-[#2D3B4D] px-2 py-1 text-[11px] text-[#A2AFC0]"
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(r.id)}
+                            className="p-1.5 text-[#A2AFC0] hover:text-[#FF6977]"
+                            aria-label="Delete run"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 inline" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

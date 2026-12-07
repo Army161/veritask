@@ -220,24 +220,49 @@ async function runTests() {
     assert.ok(liveRun.receipt.evidenceCommitment.startsWith('0x'));
   });
 
-  // --- Intake 5: Screenshots Binary Parser ---
-  await test('Screenshots intake parses PNG headers, desktop+mobile coverage, and rejects spoofed files', async () => {
+  // --- Intake 5: Screenshots Binary Parser & Strict Rejection of Non-Images ---
+  await test('Screenshots intake parses valid PNGs and REJECTS zip/spoofed non-image files', async () => {
     const desktopPng = makeValidPng(1440, 900).toString('base64');
     const mobilePng = makeValidPng(390, 844).toString('base64');
-    const fakePng = Buffer.from('not-a-real-image').toString('base64');
+    const fakeZip = (await makeZip([['app.py', 'print(1)']])).toString('base64');
 
+    // Valid PNGs succeed
     const shotRun = await scanScreenshots(
       [
         { name: 'home-desktop.png', base64: desktopPng, viewportLabel: 'desktop' },
         { name: 'home-mobile.png', base64: mobilePng, viewportLabel: 'mobile' },
-        { name: 'spoof.png', base64: fakePng, viewportLabel: 'desktop' },
       ],
       { userId: 'u', projectId: 'p', projectName: 'UI Shots' }
     );
     assert.equal(shotRun.inputMethod, 'screenshots');
     assert.equal(shotRun.targetMetadata?.screenshots?.[0]?.width, 1440);
     assert.equal(shotRun.targetMetadata?.screenshots?.[1]?.width, 390);
-    assert.ok(shotRun.findings.some((f) => f.rule === 'screenshot-magic-bytes'));
+    assert.equal(shotRun.findings.length, 0);
+
+    // Uploading a .zip in screenshots mode MUST be rejected (no scored run/receipt)
+    await assert.rejects(
+      () =>
+        scanScreenshots(
+          [{ name: 'archive.zip', base64: fakeZip, viewportLabel: 'desktop' }],
+          { userId: 'u', projectId: 'p', projectName: 'Bad Zip Shot' }
+        ),
+      /Unsupported screenshot file/i
+    );
+
+    // Spoofed .png containing non-image bytes MUST be rejected
+    await assert.rejects(
+      () =>
+        scanScreenshots(
+          [{ name: 'spoof.png', base64: fakeZip, viewportLabel: 'desktop' }],
+          { userId: 'u', projectId: 'p', projectName: 'Spoof PNG' }
+        ),
+      /not a valid PNG, JPEG, or WebP/i
+    );
+
+    // Cross-mode compare (screenshots vs zip) MUST be rejected
+    const zipRun = await scanZipBuffer(await makeZip([['app.py', 'print(1)']]), baseOpts);
+    assert.equal(zipRun.projectType, 'Python Application');
+    assert.throws(() => compareRuns(shotRun, zipRun), /incompatible verification modes/i);
   });
 
   // --- Intake 6: Standalone Project Specification / PRD Audit ---

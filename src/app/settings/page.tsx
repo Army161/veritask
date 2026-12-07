@@ -22,6 +22,7 @@ export default function SettingsPage() {
     user?.plan || 'Pro'
   );
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  const [confirmAccountDelete, setConfirmAccountDelete] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
   useEffect(() => {
@@ -57,13 +58,6 @@ export default function SettingsPage() {
   }
 
   async function handleDeleteAccount() {
-    if (
-      !window.confirm(
-        'Permanently delete your account, all projects, verification runs, API keys, and audit logs? This cannot be undone.'
-      )
-    ) {
-      return;
-    }
     const res = await fetch('/api/auth/me', { method: 'DELETE' });
     if (res.ok) {
       await refreshUser();
@@ -190,14 +184,34 @@ export default function SettingsPage() {
           <p className="text-xs text-[#CBD5E1]">
             Permanently remove your account and every associated project, verification run, signed receipt, API key, and audit log from local storage.
           </p>
-          <button
-            type="button"
-            onClick={handleDeleteAccount}
-            className="rounded-lg border border-[#FF6977] bg-[#FF6977]/15 px-4 py-2 text-xs font-bold text-[#FF6977] hover:bg-[#FF6977]/25 inline-flex items-center gap-1.5"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Delete Account &amp; All Data</span>
-          </button>
+          {confirmAccountDelete ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                className="rounded-lg bg-[#FF6977] px-4 py-2 text-xs font-bold text-[#0B111D] inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Confirm Permanent Account Deletion</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmAccountDelete(false)}
+                className="vt-btn-secondary px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmAccountDelete(true)}
+              className="rounded-lg border border-[#FF6977] bg-[#FF6977]/15 px-4 py-2 text-xs font-bold text-[#FF6977] hover:bg-[#FF6977]/25 inline-flex items-center gap-1.5"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete Account &amp; All Data</span>
+            </button>
+          )}
         </div>
       </div>
     </AppShell>

@@ -31,6 +31,8 @@ export default function IntegrationsPage() {
   const [createdPlaintext, setCreatedPlaintext] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [keyError, setKeyError] = useState('');
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const [testingKey, setTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<string | null>(null);
   const [activeClient, setActiveClient] = useState<ClientTab>('claude-code');
@@ -121,18 +123,26 @@ export default function IntegrationsPage() {
     }
   }
 
-  async function handleRevoke(id: string, name: string) {
-    if (
-      !window.confirm(
-        `Revoke API key "${name}" immediately? Any MCP client or CLI using this key will receive 401 Unauthorized.`
-      )
-    ) {
-      return;
-    }
-    const res = await fetch(`/api/keys?id=${id}`, { method: 'DELETE' });
-    if (res.ok) {
+  async function executeRevoke(id: string, name: string) {
+    setKeyError('');
+    setRevokingId(id);
+    try {
+      const res = await fetch(`/api/keys?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setKeyError(data.error || `Failed to revoke "${name}" (HTTP ${res.status}).`);
+        return;
+      }
+      setConfirmRevokeId(null);
       setKeys((prev) => prev.filter((k) => k.id !== id));
-      showToast('API key revoked');
+      await loadKeys();
+      showToast(`API key "${name}" revoked`);
+    } catch {
+      setKeyError('Network error while revoking API key.');
+    } finally {
+      setRevokingId(null);
     }
   }
 
@@ -310,14 +320,35 @@ export default function IntegrationsPage() {
                       {k.lastUsedAt ? ` · Last used ${new Date(k.lastUsedAt).toLocaleString()}` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRevoke(k.id, k.name)}
-                    className="text-[#FF6977] hover:underline inline-flex items-center gap-1"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Revoke
-                  </button>
+                  {confirmRevokeId === k.id ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={revokingId === k.id}
+                        onClick={() => executeRevoke(k.id, k.name)}
+                        className="rounded-md bg-[#FF6977] px-2.5 py-1 text-[11px] font-bold text-[#0B111D] hover:opacity-90"
+                      >
+                        {revokingId === k.id ? 'Revoking…' : 'Confirm Revoke'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={revokingId === k.id}
+                        onClick={() => setConfirmRevokeId(null)}
+                        className="rounded-md border border-[#2D3B4D] px-2.5 py-1 text-[11px] text-[#A2AFC0] hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRevokeId(k.id)}
+                      className="text-[#FF6977] hover:underline inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Revoke
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -341,7 +372,7 @@ export default function IntegrationsPage() {
                 </p>
               </div>
             </div>
-            <span className="rounded-full bg-[#10382F] border border-[#25E3A2]/40 px-3 py-1 text-[11px] font-semibold text-[#25E3A2]">
+            <span className="rounded-full bg-[#10382F] border border-[#25E3A2]/40 px-3 py-1 text-[11px] font-semibold text-[#25E3A2] whitespace-nowrap shrink-0">
               Streamable HTTP + stdio Active
             </span>
           </div>

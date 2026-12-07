@@ -572,7 +572,10 @@ function finalizeRun(params: {
   const mediumCount = findings.filter((f) => f.severity === 'medium').length;
   const lowCount = findings.filter((f) => f.severity === 'low').length;
 
-  const totalDuration = Math.max(12, Date.now() - startedAt);
+  const totalDuration = Math.max(
+    1,
+    Math.round((performance.now() - startedAt) * 10) / 10
+  );
 
   const agents: AgentRunResult[] = ALL_AGENTS.map((name) => {
     const def = AGENT_REGISTRY[name];
@@ -1000,13 +1003,53 @@ export async function scanGitHubRepo(
   });
 }
 
+function detectProjectTypeFromFiles(
+  files: { path: string; ext: string; base: string; text: string }[],
+  requestedType?: string
+): string {
+  if (
+    requestedType &&
+    requestedType.trim() &&
+    requestedType !== 'Auto-detect (Recommended)'
+  ) {
+    return requestedType.trim();
+  }
+  const bases = new Set(files.map((f) => f.base.toLowerCase()));
+  const exts = new Set(files.map((f) => f.ext.toLowerCase()));
+
+  if (
+    bases.has('next.config.ts') ||
+    bases.has('next.config.mjs') ||
+    bases.has('next.config.js')
+  ) {
+    return 'Web App (Next.js)';
+  }
+  const pkg = files.find((f) => f.base.toLowerCase() === 'package.json');
+  if (pkg) {
+    if (pkg.text.includes('"next"')) return 'Web App (Next.js)';
+    if (pkg.text.includes('"react"')) return 'Web App (React)';
+    if (exts.has('.ts') || exts.has('.tsx')) return 'Node.js / TypeScript';
+    return 'Node.js / JavaScript';
+  }
+  if (exts.has('.py') && !exts.has('.ts') && !exts.has('.js')) return 'Python Application';
+  if (exts.has('.sql') && exts.size === 1) return 'SQL / Database Schema';
+  if (exts.has('.sol')) return 'Smart Contracts (Solidity)';
+  if (exts.has('.go')) return 'Go Service';
+  if (exts.has('.rs')) return 'Rust Application';
+  if (exts.has('.py')) return 'Multi-Language (Python / Web)';
+  if (exts.has('.ts') || exts.has('.tsx')) return 'TypeScript Project';
+  if (exts.has('.js') || exts.has('.jsx')) return 'JavaScript Project';
+  if (exts.has('.html') || exts.has('.css')) return 'Static Web (HTML/CSS)';
+  return 'Source Project';
+}
+
 function runSourceAnalysis(
   files: VirtualFileInput[],
   skippedPaths: string[],
   archiveSha256: string,
   options: ScanOptions
 ): VerificationRun {
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const runId = crypto.randomUUID();
   const scopeSet = new Set<AgentName>(
     options.selectedScope && options.selectedScope.length > 0
@@ -1390,10 +1433,12 @@ function runSourceAnalysis(
     }
   }
 
+  const detectedType = detectProjectTypeFromFiles(decodedFiles, options.projectType);
+
   return finalizeRun({
     startedAt,
     runId,
-    options,
+    options: { ...options, projectType: detectedType },
     scopeSet,
     archiveSha256,
     manifestDigest: manifestHash.digest('hex'),
@@ -1434,7 +1479,7 @@ export async function scanLiveUrl(
   },
   options: Omit<ScanOptions, 'inputMethod' | 'targetMetadata'>
 ): Promise<VerificationRun> {
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const runId = crypto.randomUUID();
   const inputMethod: InputMethod = params.isPreview ? 'preview' : 'url';
   const scopeSet = new Set<AgentName>(
@@ -2052,7 +2097,7 @@ export async function scanScreenshots(
     throw new Error('Maximum 10 screenshots per verification run.');
   }
 
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const runId = crypto.randomUUID();
   const scopeSet = new Set<AgentName>(
     options.selectedScope && options.selectedScope.length > 0
@@ -2060,17 +2105,29 @@ export async function scanScreenshots(
       : ALL_AGENTS
   );
 
+  const allowedImgExt = new Set(['.png', '.jpg', '.jpeg', '.webp']);
   const parsed: ParsedScreenshot[] = [];
   const manifestHash = crypto.createHash('sha256');
   const archiveHash = crypto.createHash('sha256');
 
   for (const s of screenshots) {
+    const ext = getExtension(s.name);
+    if (!allowedImgExt.has(ext)) {
+      throw new Error(
+        `Unsupported screenshot file "${s.name}". Only PNG, JPEG, and WebP images are accepted in Screenshots mode.`
+      );
+    }
     const cleanB64 = s.base64.replace(/^data:[^;]+;base64,/, '');
     const buf = Buffer.from(cleanB64, 'base64');
     if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
       throw new Error(`Screenshot "${s.name}" must be between 1 byte and 5 MiB.`);
     }
     const info = parseScreenshotBuffer(s.name, buf, s.viewportLabel || 'desktop');
+    if (!info.validMagicBytes || info.width <= 0 || info.height <= 0) {
+      throw new Error(
+        `File "${s.name}" is not a valid PNG, JPEG, or WebP image (binary header check failed). Upload genuine screenshots only.`
+      );
+    }
     parsed.push(info);
     archiveHash.update(buf);
     manifestHash.update(JSON.stringify([info.name, info.sha256, info.width, info.height]));
@@ -2264,7 +2321,7 @@ export async function scanStandaloneSpec(
     throw new Error('Provide a project specification or PRD (at least 20 characters).');
   }
 
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const runId = crypto.randomUUID();
   const scopeSet = new Set<AgentName>(
     options.selectedScope && options.selectedScope.length > 0
@@ -2433,10 +2490,31 @@ export async function scanStandaloneSpec(
   });
 }
 
+export type IntakeFamily = 'code' | 'web' | 'screenshots' | 'spec';
+
+export function getIntakeFamily(method: InputMethod): IntakeFamily {
+  if (method === 'url' || method === 'preview') return 'web';
+  if (method === 'screenshots') return 'screenshots';
+  if (method === 'spec') return 'spec';
+  return 'code';
+}
+
+export function areRunsComparable(
+  before: VerificationRun,
+  after: VerificationRun
+): boolean {
+  return getIntakeFamily(before.inputMethod) === getIntakeFamily(after.inputMethod);
+}
+
 export function compareRuns(
   before: VerificationRun,
   after: VerificationRun
 ): ComparisonResult {
+  if (!areRunsComparable(before, after)) {
+    throw new Error(
+      `Cannot compare incompatible verification modes ("${before.inputMethod}" vs "${after.inputMethod}"). Compare two runs of the same type (e.g., code vs code, or live URL vs live URL).`
+    );
+  }
   const beforeMap = new Map(before.findings.map((f) => [f.id, f]));
   const afterMap = new Map(after.findings.map((f) => [f.id, f]));
 

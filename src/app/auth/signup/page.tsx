@@ -183,7 +183,15 @@ export default function SignUpPage() {
                 className="mt-0.5 accent-[#25E3A2]"
               />
               <span>
-                I agree to the VeriTask local verification terms and understand that uploaded code is analyzed read-only in memory and never executed.
+                I agree to the{' '}
+                <Link href="/terms" className="text-[#25E3A2] hover:underline">
+                  Terms of Service
+                </Link>{' '}
+                and{' '}
+                <Link href="/privacy" className="text-[#25E3A2] hover:underline">
+                  Privacy Policy
+                </Link>{' '}
+                and understand uploaded code is analyzed read-only in memory and never executed.
               </span>
             </label>
 

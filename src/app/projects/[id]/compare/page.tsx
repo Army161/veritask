@@ -125,7 +125,7 @@ function ProjectCompareContent() {
               </span>
             </div>
             <p className="mt-1 text-xs text-[#A2AFC0]">
-              Comparing {before.projectVersion} → {after.projectVersion}
+              Comparing {before.projectVersion} ({before.inputMethod}) → {after.projectVersion} ({after.inputMethod})
             </p>
           </div>
           <Link
@@ -159,6 +159,7 @@ function ProjectCompareContent() {
                   <div className="text-[#FF6977] font-mono">{before.criticalCount} Critical</div>
                   <div className="text-[#FFAD65] font-mono">{before.highCount} High</div>
                   <div className="text-[#F4D06B] font-mono">{before.mediumCount} Medium</div>
+                  <div className="text-[#B2BFCD] font-mono">{before.lowCount} Low</div>
                   <div className="text-[#25E3A2] font-mono">{before.checksPassed} Passed</div>
                 </div>
               </div>
@@ -199,6 +200,7 @@ function ProjectCompareContent() {
                   <div className="text-[#FF6977] font-mono">{after.criticalCount} Critical</div>
                   <div className="text-[#FFAD65] font-mono">{after.highCount} High</div>
                   <div className="text-[#F4D06B] font-mono">{after.mediumCount} Medium</div>
+                  <div className="text-[#B2BFCD] font-mono">{after.lowCount} Low</div>
                   <div className="text-[#25E3A2] font-mono">{after.checksPassed} Passed</div>
                 </div>
               </div>

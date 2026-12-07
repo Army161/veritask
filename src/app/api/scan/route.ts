@@ -78,7 +78,9 @@ export async function POST(request: Request) {
       const formData = await request.formData();
       const file = formData.get('archive');
       const projectName = String(formData.get('projectName') || '').trim();
-      const projectType = String(formData.get('projectType') || 'Web App').trim();
+      const projectType = String(
+        formData.get('projectType') || 'Auto-detect (Recommended)'
+      ).trim();
       const projectVersion = String(formData.get('projectVersion') || 'v1.0.0').trim();
       const specText = String(formData.get('specText') || '');
       const scopeRaw = String(formData.get('scope') || '');
@@ -108,12 +110,13 @@ export async function POST(request: Request) {
         userId: user.id,
         projectId: project.id,
         projectName: project.name,
-        projectType: project.type,
+        projectType,
         projectVersion,
         inputMethod: 'zip',
         selectedScope,
         specText,
       });
+      await upsertProjectForUser(user.id, project.name, run.projectType);
       await saveRun(run);
       return NextResponse.json({ run });
     }
@@ -365,21 +368,23 @@ export async function POST(request: Request) {
         );
       }
 
+      const requestedType = body.projectType || 'Auto-detect (Recommended)';
       const project = await upsertProjectForUser(
         user.id,
         projectName,
-        body.projectType || 'Web App'
+        requestedType
       );
       const run = await scanVirtualFiles(body.files, {
         userId: user.id,
         projectId: project.id,
         projectName: project.name,
-        projectType: project.type,
+        projectType: requestedType,
         projectVersion: body.projectVersion || 'v1.0.0',
         inputMethod: body.mode === 'folder' ? 'folder' : 'paste',
         selectedScope,
         specText: body.specText,
       });
+      await upsertProjectForUser(user.id, project.name, run.projectType);
       await saveRun(run);
       return NextResponse.json({ run });
     }
