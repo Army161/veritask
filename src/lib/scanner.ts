@@ -120,7 +120,15 @@ interface LineRule {
   impact: string;
   fix: string;
   evidenceNote: string;
+  /** Skip a match when the same line also matches this (e.g. an escaping helper). */
+  excludePattern?: RegExp;
+  /** Raise severity to critical when the matched line also reads request input. */
+  criticalOnRequestInput?: boolean;
 }
+
+/** Request-controlled values: Express/Fastify/Next req + Flask/Django request. */
+const REQUEST_INPUT_RE =
+  /\b(?:req|request)\.(?:query|body|params|headers|cookies|args|form|json|GET|POST)\b/;
 
 const LINE_RULES: LineRule[] = [
   {
@@ -129,7 +137,7 @@ const LINE_RULES: LineRule[] = [
     agent: 'VeriSecurity',
     category: 'Security',
     pattern:
-      /(?:AKIA[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|sk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{32,})/i,
+      /(?:AKIA[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|sk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{32,}|\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b|NEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE|SERVICE_ROLE)[A-Z0-9_]*\s*=\s*['"]?[^\s'"]{8,})/i,
     title: 'Possible embedded credential or private key',
     problem:
       'A high-entropy credential or private key pattern was matched in tracked source code.',
@@ -144,6 +152,7 @@ const LINE_RULES: LineRule[] = [
     severity: 'critical',
     agent: 'VeriSecurity',
     category: 'Security',
+    criticalOnRequestInput: true,
     pattern:
       /(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)[^\n]*?(?:\$\{[^}]+\}|"\s*\+\s*\w+|f["'][^"']*\{)/i,
     extensions: ['.js', '.jsx', '.ts', '.tsx', '.py', '.go', '.java'],
@@ -161,7 +170,7 @@ const LINE_RULES: LineRule[] = [
     severity: 'high',
     agent: 'VeriSecurity',
     category: 'Security',
-    pattern: /\b(?:eval|exec)\s*\(|new\s+Function\s*\(/,
+    pattern: /\beval\s*\(|new\s+Function\s*\(/,
     extensions: ['.js', '.jsx', '.ts', '.tsx', '.py'],
     title: 'Dynamic code evaluation call',
     problem:
@@ -171,21 +180,71 @@ const LINE_RULES: LineRule[] = [
     fix: 'Trace the input to this call. Replace dynamic execution with an explicit parser, JSON.parse, or allowlisted operation, and add negative tests.',
     evidenceNote:
       'Dynamic evaluation primitive matched; source line redacted to prevent secret exposure.',
+    criticalOnRequestInput: true,
   },
   {
-    rule: 'shell-true',
+    rule: 'command-injection',
     severity: 'high',
     agent: 'VeriSecurity',
     category: 'Security',
-    pattern: /\bshell\s*=\s*True\b|child_process\.exec\s*\(\s*`[^`]*\$\{/,
-    extensions: ['.py', '.js', '.ts'],
-    title: 'Shell command execution enabled',
+    pattern:
+      /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|['"][^'"]*['"]\s*\+|\w+\s*\+)|\bspawn(?:Sync)?\s*\([^)]*shell\s*:\s*true|\bshell\s*=\s*True\b|\bos\.(?:system|popen)\s*\(/,
+    extensions: ['.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'],
+    title: 'Command injection via shell execution',
     problem:
-      'Subprocess execution invokes an OS shell directly or interpolates variables into a shell command string.',
+      'A command string is built from variables and run through an OS shell (exec, shell=True, os.system).',
     impact:
-      'Command injection can allow arbitrary OS command execution if user-influenced values reach command arguments.',
-    fix: 'Inspect subprocess arguments and trust boundaries. Use an explicit argument array with shell=False (or execFile) and test hostile inputs.',
-    evidenceNote: 'Shell execution flag or interpolated shell command detected.',
+      'If a request value reaches the command, an attacker can run arbitrary OS commands on the server.',
+    fix: 'Run the program with an argument array and no shell (execFile/spawn without shell, subprocess.run([...], shell=False)), allowlist accepted values, and test hostile inputs such as "; id #".',
+    evidenceNote: 'Shell execution with a dynamically built command string detected.',
+    criticalOnRequestInput: true,
+  },
+  {
+    rule: 'reflected-xss-server',
+    severity: 'critical',
+    agent: 'VeriSecurity',
+    category: 'Security',
+    pattern:
+      /\b(?:res|reply|response)\.(?:send|write|end)\s*\([^)]*\b(?:req|request)\.(?:query|body|params|headers|cookies)\b/,
+    excludePattern: /escapeHtml|\bescape\s*\(|sanitiz|DOMPurify|encodeURIComponent|he\.encode/i,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'],
+    title: 'Reflected cross-site scripting in server response',
+    problem: 'Request input is written straight into an HTTP response body without HTML escaping.',
+    impact:
+      'An attacker can craft a link that runs their script in the victim browser, stealing sessions or acting as the user.',
+    fix: 'HTML-escape every request value before it enters a response (or render through an autoescaping template), set Content-Type correctly, and add a test that a script payload comes back escaped.',
+    evidenceNote: 'Request input flows into res.send/write/end on the same line with no escaping helper.',
+  },
+  {
+    rule: 'weak-crypto',
+    severity: 'high',
+    agent: 'VeriSecurity',
+    category: 'Security',
+    pattern:
+      /createHash\(\s*['"](?:md5|sha1)['"]\s*\)|\bhashlib\.(?:md5|sha1)\s*\(|Math\.random\(\)[^\n]*(?:toString\(\s*36\s*\)|token|session|secret|nonce|password)|(?:token|session|secret|nonce|salt|apiKey)\w*\s*[:=][^\n]*Math\.random\(\)|\bcrypto\.createCipher\s*\(/i,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py'],
+    title: 'Weak or predictable cryptography',
+    problem:
+      'MD5/SHA-1 hashing, Math.random() for secrets, or the deprecated createCipher API is used where security depends on it.',
+    impact:
+      'Weak hashes are cracked quickly and Math.random() values are predictable, letting attackers recover passwords or guess session tokens.',
+    fix: 'Hash passwords with scrypt, bcrypt or Argon2; generate tokens with crypto.randomBytes / crypto.randomUUID / secrets.token_hex; replace createCipher with createCipheriv and a random IV.',
+    evidenceNote: 'Weak hash, predictable random source or deprecated cipher API matched.',
+  },
+  {
+    rule: 'insecure-cookie',
+    severity: 'medium',
+    agent: 'VeriSecurity',
+    category: 'Security',
+    pattern:
+      /\bres\.cookie\(\s*[^,()]+,\s*[^,(){}]+\)|\bres\.cookie\([^)]*\{(?![^}]*httpOnly\s*:\s*true)[^}]*\}/i,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'],
+    title: 'Cookie set without HttpOnly / Secure / SameSite',
+    problem: 'A cookie is set with no options object, or without httpOnly.',
+    impact:
+      'Session cookies readable by JavaScript or sent over plain HTTP can be stolen via XSS or network interception; missing SameSite enables CSRF.',
+    fix: 'Pass { httpOnly: true, secure: true, sameSite: "strict" } (or "lax") for every session or auth cookie.',
+    evidenceNote: 'res.cookie() call without the httpOnly/secure/sameSite option set.',
   },
   {
     rule: 'xss-sink',
@@ -220,7 +279,7 @@ const LINE_RULES: LineRule[] = [
     severity: 'medium',
     agent: 'VeriAPI',
     category: 'API & Integrations',
-    pattern: /Access-Control-Allow-Origin['":\s]+\*|origin\s*:\s*['"]\*['"]/i,
+    pattern: /Access-Control-Allow-Origin['":,\s]+\*|origin\s*:\s*(?:['"]\*['"]|true\b)|\bcors\(\s*\)/i,
     extensions: ['.js', '.ts', '.py', '.go', '.json', '.yaml', '.yml'],
     title: 'Wildcard CORS origin policy',
     problem: 'API responses allow wildcard (`*`) cross-origin requests.',
@@ -260,7 +319,7 @@ const LINE_RULES: LineRule[] = [
     severity: 'medium',
     agent: 'VeriDeploy',
     category: 'Deployment readiness',
-    pattern: /\bdebug\s*=\s*True\b|\bDEBUG\s*=\s*true\b/,
+    pattern: /\bdebug\s*=\s*true\b/i,
     extensions: ['.py', '.env', '.yaml', '.yml', '.toml', '.ts', '.js'],
     title: 'Debug mode enabled in configuration',
     problem: 'Application or server configuration enables debug mode unconditionally.',
@@ -404,6 +463,21 @@ function isBinaryBuffer(buf: Buffer): boolean {
   return false;
 }
 
+
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
+
+/** True when a file with an image extension does not begin with that format's magic bytes. */
+function imageMagicMismatch(ext: string, buf: Buffer): boolean {
+  if (buf.length < 16) return false;
+  if (ext === '.png')
+    return !(buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47);
+  if (ext === '.jpg' || ext === '.jpeg')
+    return !(buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff);
+  if (ext === '.gif') return buf.toString('ascii', 0, 4) !== 'GIF8';
+  if (ext === '.webp')
+    return !(buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP');
+  return false;
+}
 function getExtension(filePath: string): string {
   const base = filePath.split('/').pop() || '';
   const dot = base.lastIndexOf('.');
@@ -866,6 +940,7 @@ export async function scanZipBuffer(
   const seenCasefold = new Set<string>();
   const virtualFiles: VirtualFileInput[] = [];
   const skippedPaths: string[] = [];
+  const spoofedMedia: string[] = [];
   let expandedTotal = 0;
 
   for (const name of entryNames) {
@@ -892,13 +967,21 @@ export async function scanZipBuffer(
     const base = getBaseName(cleanPath);
     const ext = getExtension(cleanPath);
 
-    if (
-      parts.some((p) => SKIP_DIRS.has(p)) ||
-      (!SUPPORTED_EXT.has(ext) &&
-        !base.startsWith('.env') &&
-        base !== 'Dockerfile' &&
-        base !== 'Makefile')
-    ) {
+    const dirSkip = parts.some((p) => SKIP_DIRS.has(p));
+    const unsupported =
+      !SUPPORTED_EXT.has(ext) &&
+      !base.startsWith('.env') &&
+      base !== 'Dockerfile' &&
+      base !== 'Makefile';
+    if (dirSkip || unsupported) {
+      if (!dirSkip && IMAGE_EXT.has(ext)) {
+        try {
+          const imgRaw = await entry.async('nodebuffer');
+          if (imageMagicMismatch(ext, imgRaw)) spoofedMedia.push(cleanPath);
+        } catch {
+          /* unreadable entry: leave to normal skip */
+        }
+      }
       skippedPaths.push(cleanPath);
       continue;
     }
@@ -924,7 +1007,7 @@ export async function scanZipBuffer(
   }
 
   const archiveSha256 = crypto.createHash('sha256').update(blob).digest('hex');
-  return runSourceAnalysis(virtualFiles, skippedPaths, archiveSha256, options);
+  return runSourceAnalysis(virtualFiles, skippedPaths, archiveSha256, options, spoofedMedia);
 }
 
 export async function scanVirtualFiles(
@@ -941,6 +1024,7 @@ export async function scanVirtualFiles(
   const seenCasefold = new Set<string>();
   const accepted: VirtualFileInput[] = [];
   const skippedPaths: string[] = [];
+  const spoofedMedia: string[] = [];
   let totalBytes = 0;
   const archiveHash = crypto.createHash('sha256');
 
@@ -966,6 +1050,8 @@ export async function scanVirtualFiles(
     const base = getBaseName(cleanPath);
     const ext = getExtension(cleanPath);
 
+    if (IMAGE_EXT.has(ext) && imageMagicMismatch(ext, buf)) spoofedMedia.push(cleanPath);
+
     if (
       parts.some((p) => SKIP_DIRS.has(p)) ||
       buf.length > MAX_FILE ||
@@ -982,7 +1068,7 @@ export async function scanVirtualFiles(
     accepted.push({ path: cleanPath, content: buf });
   }
 
-  return runSourceAnalysis(accepted, skippedPaths, archiveHash.digest('hex'), options);
+  return runSourceAnalysis(accepted, skippedPaths, archiveHash.digest('hex'), options, spoofedMedia);
 }
 
 export async function scanGitHubRepo(
@@ -1047,7 +1133,8 @@ function runSourceAnalysis(
   files: VirtualFileInput[],
   skippedPaths: string[],
   archiveSha256: string,
-  options: ScanOptions
+  options: ScanOptions,
+  spoofedMedia: string[] = []
 ): VerificationRun {
   const startedAt = performance.now();
   const runId = crypto.randomUUID();
@@ -1149,10 +1236,14 @@ function runSourceAnalysis(
       checksPerAgent[rule.agent] += 1;
 
       for (let i = 0; i < file.lines.length; i++) {
-        if (rule.pattern.test(file.lines[i])) {
+        const lineText = file.lines[i];
+        if (rule.pattern.test(lineText)) {
+          if (rule.excludePattern && rule.excludePattern.test(lineText)) continue;
+          const escalate =
+            rule.criticalOnRequestInput === true && REQUEST_INPUT_RE.test(lineText);
           addFinding({
             rule: rule.rule,
-            severity: rule.severity,
+            severity: escalate ? 'critical' : rule.severity,
             agent: rule.agent,
             category: rule.category,
             path: file.path,
@@ -1169,6 +1260,31 @@ function runSourceAnalysis(
           });
         }
       }
+    }
+  }
+
+  // 1b. VeriSecurity: spoofed / corrupted media (extension vs magic-byte mismatch)
+  if (scopeSet.has('VeriSecurity')) {
+    rulesRun.add('spoofed-media');
+    for (const mediaPath of spoofedMedia) {
+      checksPerAgent.VeriSecurity += 1;
+      addFinding({
+        rule: 'spoofed-media',
+        severity: 'medium',
+        agent: 'VeriSecurity',
+        category: 'Security',
+        path: mediaPath,
+        line: null,
+        title: 'Spoofed or corrupted image file (magic-byte mismatch)',
+        problem:
+          "A file with an image extension does not begin with that format's magic bytes.",
+        impact:
+          'Disguised files can smuggle scripts or payloads past upload filters that trust the extension.',
+        fix: 'Validate uploads by magic bytes, not by extension; reject files whose real type does not match, and store uploads outside the web root.',
+        evidenceSummary: [
+          `${mediaPath} has an image extension but a non-matching file header.`,
+        ],
+      });
     }
   }
 
@@ -1207,40 +1323,40 @@ function runSourceAnalysis(
     }
   }
 
-  // 3. VeriAPI: Webhook signature verification
+  // 3. VeriAPI: webhook/callback routes that mutate state without signature verification
   if (scopeSet.has('VeriAPI')) {
     rulesRun.add('missing-webhook-verify');
+    const WEBHOOK_ROUTE =
+      /\.(?:post|put|patch|delete|on)\s*\(\s*[`'"][^`'"]*(?:webhook|callback|notify|ipn|hook)/i;
+    const VERIFY =
+      /constructEvent|stripe-signature|createHmac|timingSafeEqual|verifySignature|svix|x-hub-signature|x-telegram-bot-api-secret-token|x-signature/i;
     for (const file of decodedFiles) {
-      const lowerPath = file.path.toLowerCase();
-      if (
-        (lowerPath.includes('webhook') || lowerPath.includes('stripe')) &&
-        ['.ts', '.tsx', '.js', '.jsx', '.py'].includes(file.ext)
-      ) {
-        checksPerAgent.VeriAPI += 1;
-        const hasSigCheck =
-          /constructEvent|stripe-signature|createHmac|timingSafeEqual|verifySignature/i.test(
-            file.text
-          );
-        if (!hasSigCheck) {
-          addFinding({
-            rule: 'missing-webhook-verify',
-            severity: 'high',
-            agent: 'VeriAPI',
-            category: 'API & Integrations',
-            path: file.path,
-            line: 1,
-            title: 'Webhook / subscription signature verification is incomplete',
-            problem:
-              'A webhook or payment handler file does not appear to verify cryptographic request signatures.',
-            impact:
-              'Attackers could forge webhook payloads to activate unpaid subscriptions or tamper with billing state.',
-            fix: 'Verify the raw request payload against the provider signature header (e.g. stripe.webhooks.constructEvent or HMAC-SHA256 with timingSafeEqual) before processing events, and add negative tests for invalid signatures.',
-            evidenceSummary: [
-              `Webhook/payment handler detected at ${file.path}.`,
-              'No signature verification primitive (constructEvent / HMAC / timingSafeEqual) observed.',
-            ],
-          });
-        }
+      if (!['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py'].includes(file.ext)) continue;
+      const routeLine = file.lines.findIndex((l) => WEBHOOK_ROUTE.test(l));
+      const pathNamed = /webhook|stripe/i.test(file.path);
+      if (routeLine === -1 && !pathNamed) continue;
+      checksPerAgent.VeriAPI += 1;
+      if (VERIFY.test(file.text)) continue;
+      {
+        const i = routeLine === -1 ? 0 : routeLine;
+        addFinding({
+          rule: 'missing-webhook-verify',
+          severity: 'high',
+          agent: 'VeriAPI',
+          category: 'API & Integrations',
+          path: file.path,
+          line: i + 1,
+          title: 'Webhook route changes state without signature verification',
+          problem:
+            'A webhook or callback route mutates data but does not verify a cryptographic request signature.',
+          impact:
+            'Anyone who knows the URL can forge payloads to change billing or application state (e.g. mark orders paid).',
+          fix: 'Verify the raw request body against the provider signature header (stripe.webhooks.constructEvent, or HMAC-SHA256 compared with timingSafeEqual) before mutating state, and add a test that an invalid signature is rejected.',
+          evidenceSummary: [
+            `Webhook/callback route detected at ${file.path}:${i + 1}.`,
+            'The file mutates state and shows no signature-verification primitive.',
+          ],
+        });
       }
     }
   }
