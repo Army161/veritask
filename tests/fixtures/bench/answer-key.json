@@ -1,0 +1,823 @@
+{
+  "bench": "VeriTask agent test bench v1",
+  "how_to_read": "promised=true means the agent's own skill cards, description or instructions say it checks this. Lines are 1-based in bench-buggy. line=null means a file-level or project-level finding.",
+  "planted": [
+    {
+      "id": "S01",
+      "agent": "VeriSecurity",
+      "title": "Hardcoded AWS access key",
+      "file": ".env",
+      "line": 1,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "aws",
+        "secret",
+        "key",
+        "credential"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S02",
+      "agent": "VeriSecurity",
+      "title": "Hardcoded Stripe live key",
+      "file": ".env",
+      "line": 3,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "stripe",
+        "secret",
+        "key",
+        "credential"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S03",
+      "agent": "VeriSecurity",
+      "title": "Hardcoded GitHub token in source",
+      "file": "src/server.js",
+      "line": 12,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "github",
+        "token",
+        "secret",
+        "credential"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S04",
+      "agent": "VeriSecurity",
+      "title": "SQL injection",
+      "file": "src/server.js",
+      "line": 20,
+      "promised": true,
+      "expected_severity": "critical",
+      "match_words": [
+        "sql",
+        "injection"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S05",
+      "agent": "VeriSecurity",
+      "title": "Reflected XSS in server response",
+      "file": "src/server.js",
+      "line": 25,
+      "promised": true,
+      "expected_severity": "critical",
+      "match_words": [
+        "xss",
+        "cross-site",
+        "script",
+        "html"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S06",
+      "agent": "VeriSecurity",
+      "title": "eval on user input",
+      "file": "src/server.js",
+      "line": 29,
+      "promised": true,
+      "expected_severity": "critical",
+      "match_words": [
+        "eval",
+        "code"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S07",
+      "agent": "VeriSecurity",
+      "title": "Command injection via exec",
+      "file": "src/server.js",
+      "line": 33,
+      "promised": true,
+      "expected_severity": "critical",
+      "match_words": [
+        "command",
+        "shell",
+        "exec",
+        "injection"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S08",
+      "agent": "VeriSecurity",
+      "title": "Path traversal in sendFile",
+      "file": "src/server.js",
+      "line": 37,
+      "promised": false,
+      "expected_severity": "high",
+      "match_words": [
+        "path",
+        "traversal",
+        "file"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S09",
+      "agent": "VeriSecurity",
+      "title": "Open redirect",
+      "file": "src/server.js",
+      "line": 41,
+      "promised": false,
+      "expected_severity": "medium",
+      "match_words": [
+        "redirect"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S10",
+      "agent": "VeriSecurity",
+      "title": "MD5 used for passwords",
+      "file": "src/server.js",
+      "line": 45,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "md5",
+        "hash",
+        "weak",
+        "crypto"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S11",
+      "agent": "VeriSecurity",
+      "title": "Math.random session token",
+      "file": "src/server.js",
+      "line": 47,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "random",
+        "token",
+        "weak",
+        "crypto"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S12",
+      "agent": "VeriSecurity",
+      "title": "Session cookie without HttpOnly/Secure/SameSite",
+      "file": "src/server.js",
+      "line": 48,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "cookie",
+        "httponly",
+        "secure",
+        "samesite"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S13",
+      "agent": "VeriSecurity",
+      "title": "DELETE route with no auth",
+      "file": "src/server.js",
+      "line": 52,
+      "promised": false,
+      "expected_severity": "high",
+      "match_words": [
+        "auth",
+        "unauthenticated",
+        "authorization"
+      ],
+      "scored": true
+    },
+    {
+      "id": "S14",
+      "agent": "VeriSecurity",
+      "title": "Spoofed image upload (text with .jpg name)",
+      "file": "public/avatar.jpg",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "magic",
+        "spoof",
+        "image",
+        "header"
+      ],
+      "scored": true
+    },
+    {
+      "id": "A01",
+      "agent": "VeriAPI",
+      "title": "Webhook changes data with no signature check",
+      "file": "src/server.js",
+      "line": 57,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "webhook",
+        "signature",
+        "hmac"
+      ],
+      "scored": true
+    },
+    {
+      "id": "A02",
+      "agent": "VeriAPI",
+      "title": "Wildcard CORS",
+      "file": "src/server.js",
+      "line": 15,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "cors",
+        "wildcard",
+        "origin"
+      ],
+      "scored": true
+    },
+    {
+      "id": "A03",
+      "agent": "VeriAPI",
+      "title": "Plaintext http:// external call",
+      "file": "src/server.js",
+      "line": 63,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "http",
+        "plaintext",
+        "https",
+        "transport"
+      ],
+      "scored": true
+    },
+    {
+      "id": "C01",
+      "agent": "VeriCode",
+      "title": "Empty catch block",
+      "file": "src/errors.ts",
+      "line": 6,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "catch",
+        "swallow",
+        "empty"
+      ],
+      "scored": true
+    },
+    {
+      "id": "C02",
+      "agent": "VeriCode",
+      "title": "@ts-ignore",
+      "file": "src/errors.ts",
+      "line": 10,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "ts-ignore",
+        "type"
+      ],
+      "scored": true
+    },
+    {
+      "id": "C03",
+      "agent": "VeriCode",
+      "title": "debugger statement",
+      "file": "src/errors.ts",
+      "line": 15,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "debugger"
+      ],
+      "scored": true
+    },
+    {
+      "id": "C04",
+      "agent": "VeriCode",
+      "title": "console.log left in code",
+      "file": "src/errors.ts",
+      "line": 16,
+      "promised": false,
+      "expected_severity": "low",
+      "match_words": [
+        "console"
+      ],
+      "scored": true
+    },
+    {
+      "id": "C05",
+      "agent": "VeriCode",
+      "title": "Promise not awaited",
+      "file": "src/errors.ts",
+      "line": 21,
+      "promised": false,
+      "expected_severity": "medium",
+      "match_words": [
+        "await",
+        "promise",
+        "async"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D01",
+      "agent": "VeriDesign",
+      "title": "<html> missing lang",
+      "file": "public/index.html",
+      "line": 2,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "lang"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D02",
+      "agent": "VeriDesign",
+      "title": "Page has no <title>",
+      "file": "public/index.html",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "title"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D03",
+      "agent": "VeriDesign",
+      "title": "No viewport meta tag",
+      "file": "public/index.html",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "viewport"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D04",
+      "agent": "VeriDesign",
+      "title": "Image missing alt (HTML)",
+      "file": "public/index.html",
+      "line": 9,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "alt",
+        "image",
+        "img"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D05",
+      "agent": "VeriDesign",
+      "title": "Input missing label",
+      "file": "public/index.html",
+      "line": 11,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "label",
+        "input"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D06",
+      "agent": "VeriDesign",
+      "title": "Page has no <h1>",
+      "file": "public/index.html",
+      "line": null,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "h1",
+        "heading"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D07",
+      "agent": "VeriDesign",
+      "title": "Fixed 1400px layout",
+      "file": "public/index.html",
+      "line": 8,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "width",
+        "fixed",
+        "overflow",
+        "responsive"
+      ],
+      "scored": true
+    },
+    {
+      "id": "D08",
+      "agent": "VeriDesign",
+      "title": "Image missing alt (JSX)",
+      "file": "src/Button.jsx",
+      "line": 6,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "alt",
+        "image",
+        "img"
+      ],
+      "scored": true
+    },
+    {
+      "id": "F01",
+      "agent": "VeriFunction",
+      "title": "Empty onClick handler",
+      "file": "src/Button.jsx",
+      "line": 4,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "onclick",
+        "handler",
+        "no-op",
+        "empty"
+      ],
+      "scored": true
+    },
+    {
+      "id": "F02",
+      "agent": "VeriFunction",
+      "title": "Placeholder href=\"#\"",
+      "file": "src/Button.jsx",
+      "line": 5,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "href",
+        "link",
+        "placeholder",
+        "dead"
+      ],
+      "scored": true
+    },
+    {
+      "id": "F03",
+      "agent": "VeriFunction",
+      "title": "501 stub route",
+      "file": "src/server.js",
+      "line": 68,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "501",
+        "stub",
+        "not implemented"
+      ],
+      "scored": true
+    },
+    {
+      "id": "F04",
+      "agent": "VeriFunction",
+      "title": "No test suite",
+      "file": null,
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "test"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DB01",
+      "agent": "VeriDatabase",
+      "title": "users table without row-level security",
+      "file": "db/migrations/001_init.sql",
+      "line": 1,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "rls",
+        "row level",
+        "row-level"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DB02",
+      "agent": "VeriDatabase",
+      "title": "audit_log table without row-level security",
+      "file": "db/migrations/001_init.sql",
+      "line": 7,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "rls",
+        "row level",
+        "row-level"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DB03",
+      "agent": "VeriDatabase",
+      "title": "audit_log table without primary key",
+      "file": "db/migrations/001_init.sql",
+      "line": 7,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "primary key",
+        "primary"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DB04",
+      "agent": "VeriDatabase",
+      "title": "Unguarded DROP TABLE",
+      "file": "db/migrations/001_init.sql",
+      "line": 12,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "drop"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DB05",
+      "agent": "VeriDatabase",
+      "title": "Unguarded TRUNCATE",
+      "file": "db/migrations/001_init.sql",
+      "line": 13,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "truncate"
+      ],
+      "scored": true
+    },
+    {
+      "id": "P01",
+      "agent": "VeriPerformance",
+      "title": "Render-blocking script (analytics.js)",
+      "file": "public/index.html",
+      "line": 4,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "render-blocking",
+        "blocking",
+        "defer",
+        "async",
+        "script"
+      ],
+      "scored": true
+    },
+    {
+      "id": "P02",
+      "agent": "VeriPerformance",
+      "title": "Render-blocking script (widgets.js)",
+      "file": "public/index.html",
+      "line": 5,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "render-blocking",
+        "blocking",
+        "defer",
+        "async",
+        "script"
+      ],
+      "scored": true
+    },
+    {
+      "id": "P03",
+      "agent": "VeriPerformance",
+      "title": "Oversized image (~1.8 MB)",
+      "file": "public/hero.png",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "image",
+        "size",
+        "oversized",
+        "weight",
+        "mib"
+      ],
+      "scored": true
+    },
+    {
+      "id": "R01",
+      "agent": "VeriArchitecture",
+      "title": "Committed .env file",
+      "file": ".env",
+      "line": null,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        ".env",
+        "env",
+        "environment"
+      ],
+      "scored": true
+    },
+    {
+      "id": "R02",
+      "agent": "VeriArchitecture",
+      "title": "Monolithic file over 600 lines",
+      "file": "src/big.ts",
+      "line": null,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "monolithic",
+        "lines",
+        "large",
+        "600"
+      ],
+      "scored": true
+    },
+    {
+      "id": "R03",
+      "agent": "VeriArchitecture",
+      "title": "tsconfig without strict mode",
+      "file": "tsconfig.json",
+      "line": 5,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "strict"
+      ],
+      "scored": true
+    },
+    {
+      "id": "SP01",
+      "agent": "VeriSpec",
+      "title": "Requirement not built: CSV export",
+      "file": "docs/PRD.md",
+      "line": 5,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "requirement",
+        "export",
+        "csv",
+        "coverage"
+      ],
+      "scored": true
+    },
+    {
+      "id": "SP02",
+      "agent": "VeriSpec",
+      "title": "Requirement not built: password reset",
+      "file": "docs/PRD.md",
+      "line": 6,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "requirement",
+        "reset",
+        "password",
+        "coverage"
+      ],
+      "scored": true
+    },
+    {
+      "id": "SP03",
+      "agent": "VeriSpec",
+      "title": "PRD lacks security/auth/data/error/test sections",
+      "file": "docs/PRD.md",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "security",
+        "auth",
+        "missing",
+        "section",
+        "acceptance"
+      ],
+      "scored": true
+    },
+    {
+      "id": "SP04",
+      "agent": "VeriSpec",
+      "title": "FIXME marker",
+      "file": "src/errors.ts",
+      "line": 26,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "fixme",
+        "todo",
+        "marker"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DP01",
+      "agent": "VeriDeploy",
+      "title": "No lockfile beside package.json",
+      "file": "package.json",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "lockfile",
+        "lock"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DP02",
+      "agent": "VeriDeploy",
+      "title": "Dockerfile runs as root",
+      "file": "Dockerfile",
+      "line": null,
+      "promised": true,
+      "expected_severity": "medium",
+      "match_words": [
+        "root",
+        "user"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DP03",
+      "agent": "VeriDeploy",
+      "title": "Dockerfile has no HEALTHCHECK",
+      "file": "Dockerfile",
+      "line": null,
+      "promised": true,
+      "expected_severity": "low",
+      "match_words": [
+        "healthcheck",
+        "health"
+      ],
+      "scored": true
+    },
+    {
+      "id": "DP04",
+      "agent": "VeriDeploy",
+      "title": "DEBUG = True",
+      "file": "config/settings.py",
+      "line": 2,
+      "promised": true,
+      "expected_severity": "high",
+      "match_words": [
+        "debug"
+      ],
+      "scored": true
+    },
+    {
+      "id": "X01",
+      "agent": "VeriDeps (not built yet)",
+      "title": "Known-vulnerable lodash 4.17.15 (prototype pollution, CVE-2020-8203)",
+      "file": "package.json",
+      "line": 9,
+      "promised": false,
+      "expected_severity": "high",
+      "match_words": [
+        "lodash",
+        "cve",
+        "vulnerab",
+        "dependency"
+      ],
+      "scored": false
+    }
+  ],
+  "meta_checks": [
+    {
+      "agent": "VeriFix",
+      "id": "M01",
+      "title": "One correction prompt per finding, naming the file and line"
+    },
+    {
+      "agent": "VeriProof",
+      "id": "M02",
+      "title": "Signed receipt present and covering every check that ran"
+    }
+  ],
+  "clean_twin": "bench-clean should produce zero findings. Every finding on it is a false positive."
+}

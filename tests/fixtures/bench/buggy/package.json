@@ -1,0 +1,11 @@
+{
+  "name": "acme-shop",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "start": "node src/server.js", "test": "echo \"no tests\" && exit 0" },
+  "dependencies": {
+    "express": "4.17.1",
+    "cookie-parser": "1.4.5",
+    "lodash": "4.17.15"
+  }
+}
