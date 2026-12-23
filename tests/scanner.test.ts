@@ -109,7 +109,7 @@ async function runTests() {
   });
 
   // --- All 12 Specialized Agents Verification ---
-  await test('all 12 agents have skills, system instructions, and execute accurately', async () => {
+  await test('all 15 agents have skills, system instructions, and execute accurately', async () => {
     for (const agentName of ALL_AGENTS) {
       const def = AGENT_REGISTRY[agentName];
       assert.ok(def, `Missing registry entry for ${agentName}`);
@@ -117,7 +117,7 @@ async function runTests() {
       assert.ok(def.systemInstructions.length > 40, `${agentName} must define clear instructions`);
     }
 
-    // Comprehensive multi-agent synthetic trigger archive covering all 12 agents
+    // Comprehensive multi-agent synthetic trigger archive covering all 15 agents
     const multiAgentRun = await scanVirtualFiles(
       [
         { path: 'src/code.ts', content: 'try { doWork(); } catch (e) {}\ndebugger;\n' }, // VeriCode
@@ -128,12 +128,14 @@ async function runTests() {
         { path: 'index.html', content: '<html><head><script src="https://cdn.example.com/app.js"></script></head><body></body></html>' }, // VeriPerformance
         { path: '.env', content: 'APP_ENV=prod\n' }, // VeriArchitecture
         { path: 'src/todo.ts', content: '// TODO: finish checkout\n' }, // VeriSpec
-        { path: 'package.json', content: '{"name":"multi"}' }, // VeriDeploy
+        { path: 'package.json', content: '{"name":"multi","dependencies":{"lodash":"4.17.15"}}' }, // VeriDeploy + VeriDeps
+        { path: 'contracts/Vault.sol', content: 'pragma solidity ^0.8.0;\ncontract Vault { function withdraw() public { require(tx.origin == owner); } }\n' }, // VeriChain
+        { path: 'src/crypto.ts', content: 'import crypto from "crypto";\nexport const kp = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });\n' }, // VeriQuantum
       ],
       { ...baseOpts, inputMethod: 'paste' }
     );
 
-    // Every single one of the 12 agents must have executed (zero not_run!)
+    // Every single one of the 15 agents must have executed (zero not_run!)
     for (const agent of multiAgentRun.agents) {
       assert.notEqual(agent.status, 'not_run', `${agent.name} should execute, not be not_run`);
       assert.ok(agent.checksRun >= 1, `${agent.name} must run >= 1 check`);
@@ -152,6 +154,9 @@ async function runTests() {
       'VeriArchitecture',
       'VeriSpec',
       'VeriDeploy',
+      'VeriDeps',
+      'VeriChain',
+      'VeriQuantum',
     ]) {
       assert.ok(
         agentsWithFindings.has(expected as typeof ALL_AGENTS[number]),

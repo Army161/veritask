@@ -355,4 +355,109 @@ export const AGENT_REGISTRY: Record<AgentName, AgentDefinition> = {
     tools: ['SHA-256 Commitment Engine', 'HMAC-SHA256 Receipt Signer'],
     supportedInputs: ['zip', 'folder', 'paste', 'github', 'url', 'preview', 'screenshots', 'spec', 'mcp', 'fixture'],
   },
+
+  VeriDeps: {
+    name: 'VeriDeps',
+    role: 'Dependency & Supply-Chain Vulnerability Auditor',
+    category: 'Dependencies & supply chain',
+    version: '1.0.0',
+    description:
+      'Reads dependency manifests (package.json, requirements.txt, go.mod, Cargo.toml, Gemfile) and flags pinned versions with known published advisories (CVEs) and missing lockfiles.',
+    systemInstructions:
+      'Parse declared dependency versions deterministically and compare each against a curated table of first-fixed versions for known advisories. Report only when the declared version resolves below the first-fixed version; cite the package, declared version, CVE id, and remediation version. Never claim a dependency is safe — absence of a match means "no known advisory in the bundled table", not "no vulnerability".',
+    skills: [
+      {
+        id: 'known-cve-dependency-scan',
+        name: 'Known-CVE Dependency Version Check',
+        description: 'Compares declared dependency versions against first-fixed versions for published CVEs.',
+      },
+      {
+        id: 'manifest-lockfile-coverage',
+        name: 'Manifest & Lockfile Coverage',
+        description: 'Confirms a dependency manifest ships with a reproducible lockfile for pinned installs.',
+      },
+      {
+        id: 'transitive-risk-note',
+        name: 'Transitive Risk Annotation',
+        description: 'Flags direct dependencies whose advisory also propagates to common transitive installs.',
+      },
+      {
+        id: 'remediation-guidance',
+        name: 'Upgrade Remediation Guidance',
+        description: 'Emits the exact first-fixed version and upgrade path for each flagged dependency.',
+      },
+    ],
+    tools: ['Manifest Parser', 'CVE Version-Range Matcher', 'Lockfile Presence Check'],
+    supportedInputs: ['zip', 'folder', 'paste', 'github', 'mcp', 'fixture'],
+  },
+
+  VeriChain: {
+    name: 'VeriChain',
+    role: 'Smart Contract & Web3 Security Auditor',
+    category: 'Blockchain & smart contracts',
+    version: '1.0.0',
+    description:
+      'Audits Solidity and Web3 code for the common on-chain vulnerability classes: reentrancy, tx.origin auth, block-data randomness, unchecked low-level calls, delegatecall, and selfdestruct.',
+    systemInstructions:
+      'Inspect Solidity (.sol) and Web3 client code deterministically for the well-known smart-contract vulnerability patterns. Cite the exact file and line. Static pattern checks catch known shapes only; they do not prove a contract is safe, and economic/logic exploits still require manual review and on-chain fuzzing.',
+    skills: [
+      {
+        id: 'reentrancy-detection',
+        name: 'Reentrancy & External-Call Ordering',
+        description: 'Flags state changes after value-transferring external calls (checks-effects-interactions).',
+      },
+      {
+        id: 'tx-origin-auth',
+        name: 'tx.origin Authorization Misuse',
+        description: 'Detects authorization decisions based on tx.origin instead of msg.sender.',
+      },
+      {
+        id: 'onchain-randomness',
+        name: 'Predictable On-Chain Randomness',
+        description: 'Flags block.timestamp/blockhash/block.number used as a source of randomness.',
+      },
+      {
+        id: 'unsafe-primitives',
+        name: 'Unsafe Low-Level Primitives',
+        description: 'Flags unchecked low-level call, delegatecall, and unguarded selfdestruct.',
+      },
+    ],
+    tools: ['Solidity Pattern Rules', 'Web3 Client Inspector'],
+    supportedInputs: ['zip', 'folder', 'paste', 'github', 'mcp', 'fixture'],
+  },
+
+  VeriQuantum: {
+    name: 'VeriQuantum',
+    role: 'Post-Quantum Cryptography Readiness Auditor',
+    category: 'Quantum readiness',
+    version: '1.0.0',
+    description:
+      'Scans a digital product for quantum-vulnerable cryptography (RSA, ECDSA/ECDH, Diffie-Hellman, secp256k1/P-256), grades migration urgency, and recommends NIST PQC standards (ML-KEM / ML-DSA / SLH-DSA). Treats SHA-256 as still acceptable, not deprecated.',
+    systemInstructions:
+      'Detect cryptographic primitives that a cryptographically relevant quantum computer would break under Shor’s algorithm: RSA, finite-field Diffie-Hellman, and elliptic-curve schemes (ECDSA, ECDH, EdDSA, secp256k1, P-256). Recommend the NIST-standardized replacements — ML-KEM (FIPS 203) for key exchange, ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures. Do NOT flag SHA-256 or SHA-3 as quantum-broken; Grover’s algorithm only halves their effective strength, so SHA-256 remains acceptable. State that NIST deprecates classical signatures after 2030 and disallows them after 2035, and that this is a readiness check, not a certification.',
+    skills: [
+      {
+        id: 'quantum-vulnerable-algo-scan',
+        name: 'Quantum-Vulnerable Algorithm Detection',
+        description: 'Flags RSA, ECDSA/ECDH/EdDSA, Diffie-Hellman, and named vulnerable curves (secp256k1, P-256).',
+      },
+      {
+        id: 'pqc-migration-guidance',
+        name: 'PQC Migration Guidance (ML-KEM / ML-DSA)',
+        description: 'Maps each flagged primitive to its NIST FIPS 203/204/205 post-quantum replacement.',
+      },
+      {
+        id: 'hash-strength-assessment',
+        name: 'Hash Strength Assessment',
+        description: 'Confirms SHA-256/SHA-3 remain acceptable under Grover and separates them from broken primitives.',
+      },
+      {
+        id: 'quantum-posture-receipt',
+        name: 'Quantum Posture Receipt',
+        description: 'Summarizes the product’s post-quantum posture for the signed verification receipt.',
+      },
+    ],
+    tools: ['PQC Algorithm Rules', 'FIPS 203/204/205 Mapper', 'Hash Strength Classifier'],
+    supportedInputs: ['zip', 'folder', 'paste', 'github', 'mcp', 'fixture'],
+  },
 };

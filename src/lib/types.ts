@@ -9,6 +9,9 @@ export type AgentName =
   | 'VeriArchitecture'
   | 'VeriSpec'
   | 'VeriDeploy'
+  | 'VeriDeps'
+  | 'VeriChain'
+  | 'VeriQuantum'
   | 'VeriFix'
   | 'VeriProof';
 
@@ -23,6 +26,9 @@ export const ALL_AGENTS: AgentName[] = [
   'VeriArchitecture',
   'VeriSpec',
   'VeriDeploy',
+  'VeriDeps',
+  'VeriChain',
+  'VeriQuantum',
   'VeriFix',
   'VeriProof',
 ];

@@ -64,6 +64,9 @@ const AGENT_ICONS: Record<AgentName, React.ComponentType<{ className?: string }>
   VeriArchitecture: Layers,
   VeriSpec: FileText,
   VeriDeploy: Rocket,
+  VeriDeps: FileCode2,
+  VeriChain: Link2,
+  VeriQuantum: FlaskConical,
   VeriFix: Wrench,
   VeriProof: Award,
 };

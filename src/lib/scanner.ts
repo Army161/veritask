@@ -543,6 +543,72 @@ const LINE_RULES: LineRule[] = [
     fix: 'Use max-width with a relative unit (%, rem, vw) or a responsive container so the layout adapts.',
     evidenceNote: 'Hard-coded large pixel width matched in markup or styles.',
   },
+  {
+    rule: 'solidity-tx-origin',
+    severity: 'high',
+    agent: 'VeriChain',
+    category: 'Blockchain & smart contracts',
+    pattern: /\btx\.origin\b/,
+    extensions: ['.sol'],
+    title: 'Authorization via tx.origin',
+    problem: 'A contract uses `tx.origin` for authorization instead of `msg.sender`.',
+    impact: 'A malicious intermediary contract can trick a user into a call that passes the tx.origin check (phishing).',
+    fix: 'Use msg.sender for authorization checks; reserve tx.origin only for explicit "not a contract" patterns if truly needed.',
+    evidenceNote: 'tx.origin reference matched in Solidity source.',
+  },
+  {
+    rule: 'solidity-block-randomness',
+    severity: 'high',
+    agent: 'VeriChain',
+    category: 'Blockchain & smart contracts',
+    pattern: /\b(?:block\.(?:timestamp|number|difficulty|prevrandao)|blockhash\s*\()/,
+    extensions: ['.sol'],
+    title: 'Predictable randomness from block data',
+    problem: 'Block data (timestamp/number/blockhash/prevrandao) is used where unpredictable randomness is needed.',
+    impact: 'Miners/validators and observers can predict or influence the value, letting an attacker win lotteries or games.',
+    fix: 'Use a verifiable randomness source (e.g. Chainlink VRF) or a commit-reveal scheme instead of block data.',
+    evidenceNote: 'Block-data value matched where it is commonly misused for randomness.',
+  },
+  {
+    rule: 'solidity-unchecked-call',
+    severity: 'high',
+    agent: 'VeriChain',
+    category: 'Blockchain & smart contracts',
+    pattern: /\.call\s*\{[^}]*value\s*:/,
+    excludePattern: /require\s*\(|bool\s+\w+\s*,?\s*\)?\s*=/,
+    extensions: ['.sol'],
+    title: 'Low-level call with value and possible reentrancy',
+    problem: 'A low-level `.call{value: ...}` transfers Ether; its success may be unchecked and state may change after it.',
+    impact: 'Unchecked calls hide failures, and value transfers before state updates enable reentrancy drains.',
+    fix: 'Check the returned success flag, apply checks-effects-interactions (update state before the call), and add a reentrancy guard.',
+    evidenceNote: 'Low-level value-bearing call matched in Solidity source.',
+  },
+  {
+    rule: 'solidity-selfdestruct',
+    severity: 'high',
+    agent: 'VeriChain',
+    category: 'Blockchain & smart contracts',
+    pattern: /\b(?:selfdestruct|suicide)\s*\(/,
+    extensions: ['.sol'],
+    title: 'selfdestruct present in contract',
+    problem: 'The contract contains a `selfdestruct` (or legacy `suicide`) call.',
+    impact: 'If reachable without strict access control, anyone could destroy the contract and sweep its balance.',
+    fix: 'Remove selfdestruct unless essential; if required, gate it behind multisig/owner checks and a timelock.',
+    evidenceNote: 'selfdestruct/suicide primitive matched in Solidity source.',
+  },
+  {
+    rule: 'solidity-delegatecall',
+    severity: 'high',
+    agent: 'VeriChain',
+    category: 'Blockchain & smart contracts',
+    pattern: /\.delegatecall\s*\(/,
+    extensions: ['.sol'],
+    title: 'delegatecall to external address',
+    problem: 'A `delegatecall` runs external code in this contract’s storage context.',
+    impact: 'If the target is attacker-controlled or upgradeable without guards, it can overwrite storage and seize the contract.',
+    fix: 'delegatecall only to a trusted, immutable implementation; validate the target and protect the proxy admin.',
+    evidenceNote: 'delegatecall primitive matched in Solidity source.',
+  },
 ];
 
 export interface VirtualFileInput {
@@ -875,6 +941,9 @@ function finalizeRun(params: {
     'VeriAPI',
     'VeriPerformance',
     'VeriDeploy',
+    'VeriDeps',
+    'VeriChain',
+    'VeriQuantum',
   ];
 
   const categories: CategoryScore[] = categoryAgents.map((agentName) => {
@@ -1034,9 +1103,29 @@ function initChecksMap(): Record<AgentName, number> {
     VeriArchitecture: 0,
     VeriSpec: 0,
     VeriDeploy: 0,
+    VeriDeps: 0,
+    VeriChain: 0,
+    VeriQuantum: 0,
     VeriFix: 0,
     VeriProof: 0,
   };
+}
+
+/** True when semantic version `a` is strictly less than `b` (numeric dotted compare). */
+function semverLt(a: string, b: string): boolean {
+  const parse = (v: string) =>
+    v
+      .split(/[.+-]/)
+      .slice(0, 3)
+      .map((n) => parseInt(n, 10));
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    const x = Number.isFinite(pa[i]) ? pa[i] : 0;
+    const y = Number.isFinite(pb[i]) ? pb[i] : 0;
+    if (x !== y) return x < y;
+  }
+  return false;
 }
 
 // ============================================================================
@@ -1303,7 +1392,7 @@ function runSourceAnalysis(
     {
       timestamp: new Date().toISOString(),
       level: 'info',
-      title: `Starting 12-agent verification for "${options.projectName}"`,
+      title: `Starting 15-agent verification for "${options.projectName}"`,
       detail: `Bounded read-only intake received ${files.length} supported files (${skippedPaths.length} skipped) via ${options.inputMethod}.`,
     },
   ];
@@ -2050,6 +2139,122 @@ function runSourceAnalysis(
     }
   }
 
+  // 9. VeriDeps: known-CVE dependency version check (npm manifests).
+  const dynamicNotApplicable = new Set<AgentName>();
+  if (scopeSet.has('VeriDeps')) {
+    rulesRun.add('known-cve-dependency');
+    // name -> { firstFixed, cve, severity, note }. Thresholds chosen to catch
+    // genuinely old releases, never current majors.
+    const VULN_DEPS: Record<
+      string,
+      { firstFixed: string; cve: string; severity: Severity; note: string }
+    > = {
+      lodash: { firstFixed: '4.17.21', cve: 'CVE-2020-8203', severity: 'high', note: 'prototype pollution' },
+      express: { firstFixed: '4.19.2', cve: 'CVE-2024-29041', severity: 'medium', note: 'open redirect via res.location' },
+      axios: { firstFixed: '1.6.0', cve: 'CVE-2023-45857', severity: 'medium', note: 'SSRF / credential leakage' },
+      minimist: { firstFixed: '1.2.6', cve: 'CVE-2021-44906', severity: 'medium', note: 'prototype pollution' },
+      'node-fetch': { firstFixed: '2.6.7', cve: 'CVE-2022-0235', severity: 'medium', note: 'secret leakage on redirect' },
+      ws: { firstFixed: '7.4.6', cve: 'CVE-2021-32640', severity: 'medium', note: 'ReDoS in header parsing' },
+      'json5': { firstFixed: '2.2.2', cve: 'CVE-2022-46175', severity: 'high', note: 'prototype pollution' },
+    };
+    const manifestNames = new Set(['package.json']);
+    const manifestPresent = decodedFiles.some(
+      (f) =>
+        manifestNames.has(f.base) ||
+        f.base === 'requirements.txt' ||
+        f.base === 'go.mod' ||
+        f.base === 'Cargo.toml' ||
+        f.base === 'Gemfile'
+    );
+    if (!manifestPresent) {
+      dynamicNotApplicable.add('VeriDeps');
+    } else {
+      for (const file of decodedFiles) {
+        if (file.base !== 'package.json') continue;
+        checksPerAgent.VeriDeps += 1;
+        let pkg: { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+        try {
+          pkg = JSON.parse(file.text);
+        } catch {
+          continue;
+        }
+        const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+        for (const [name, rawVer] of Object.entries(deps)) {
+          const vuln = VULN_DEPS[name];
+          if (!vuln) continue;
+          const declared = String(rawVer).replace(/^[\^~>=<\s]+/, '').trim();
+          if (!semverLt(declared, vuln.firstFixed)) continue;
+          const depLine = file.lines.findIndex((l) => new RegExp(`"${name}"\\s*:`).test(l));
+          addFinding({
+            rule: 'known-cve-dependency',
+            severity: vuln.severity,
+            agent: 'VeriDeps',
+            category: 'Dependencies & supply chain',
+            path: file.path,
+            line: depLine === -1 ? null : depLine + 1,
+            title: `Known-vulnerable dependency: ${name} ${declared} (${vuln.cve})`,
+            problem: `${name}@${declared} is below the first-fixed version ${vuln.firstFixed} for ${vuln.cve} (${vuln.note}).`,
+            impact: 'A published advisory affects this dependency version; attackers can exploit the known weakness.',
+            fix: `Upgrade ${name} to ${vuln.firstFixed} or later, re-run the install, and commit the updated lockfile.`,
+            evidenceSummary: [
+              `${name}@${declared} declared in ${file.path}; first-fixed ${vuln.firstFixed} (${vuln.cve}).`,
+            ],
+          });
+        }
+      }
+    }
+  }
+
+  // 10. VeriChain: applicable only when Solidity/Web3 source is present.
+  if (scopeSet.has('VeriChain')) {
+    const hasChain = decodedFiles.some(
+      (f) =>
+        f.ext === '.sol' ||
+        /\b(?:web3|ethers|@solana\/web3|hardhat|foundry|wagmi|viem|TonClient|@ton\/)/.test(f.text)
+    );
+    if (!hasChain) dynamicNotApplicable.add('VeriChain');
+  }
+
+  // 11. VeriQuantum: post-quantum crypto readiness (quantum-vulnerable primitives).
+  if (scopeSet.has('VeriQuantum')) {
+    rulesRun.add('quantum-vulnerable-crypto');
+    // Primitives broken by Shor's algorithm. SHA-256/SHA-3 are intentionally NOT
+    // here — Grover only halves their strength, so they stay acceptable.
+    const PQ_VULN =
+      /\b(?:RSA(?:-?(?:2048|3072|4096|OAEP|PSS|PKCS1))?|createDiffieHellman|DiffieHellman|\bECDSA\b|\bECDH\b|EdDSA|Ed25519|secp256k1|secp256r1|prime256v1|P-?256|crypto\.generateKeyPairS?y?n?c?\s*\(\s*['"]?(?:rsa|ec|ed25519|x25519)['"]?|node-rsa|\bRSAKey\b)/;
+    const pqHits = new Set<string>();
+    for (const file of decodedFiles) {
+      if (!['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py', '.go', '.rs', '.java', '.sol'].includes(file.ext))
+        continue;
+      checksPerAgent.VeriQuantum += 1;
+      for (let i = 0; i < file.lines.length; i++) {
+        const m = file.lines[i].match(PQ_VULN);
+        if (!m) continue;
+        const key = `${file.path}:${m[0]}`;
+        if (pqHits.has(key)) continue;
+        pqHits.add(key);
+        addFinding({
+          rule: 'quantum-vulnerable-crypto',
+          severity: 'medium',
+          agent: 'VeriQuantum',
+          category: 'Quantum readiness',
+          path: file.path,
+          line: i + 1,
+          title: `Quantum-vulnerable cryptography (${m[0].slice(0, 24)})`,
+          problem:
+            'This primitive (RSA / elliptic-curve / Diffie-Hellman) is broken by a cryptographically relevant quantum computer under Shor’s algorithm.',
+          impact:
+            'Harvested ciphertext and signatures can be broken once such a quantum computer exists ("harvest now, decrypt later"); NIST deprecates these after 2030 and disallows them after 2035.',
+          fix: 'Migrate to NIST PQC: ML-KEM (FIPS 203) for key exchange, ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures. SHA-256/SHA-3 remain acceptable and need no change.',
+          evidenceSummary: [
+            `Quantum-vulnerable primitive "${m[0]}" matched at ${file.path}:${i + 1}.`,
+            'SHA-256/SHA-3 are not flagged: Grover only halves their strength.',
+          ],
+        });
+      }
+    }
+  }
+
   const detectedType = detectProjectTypeFromFiles(decodedFiles, options.projectType);
 
   return finalizeRun({
@@ -2064,7 +2269,7 @@ function runSourceAnalysis(
     findings,
     rulesRun,
     checksPerAgent,
-    notApplicableAgents: new Set<AgentName>(),
+    notApplicableAgents: dynamicNotApplicable,
     events,
     targetMetadata: {
       ...(options.targetMetadata || {}),
@@ -2073,7 +2278,7 @@ function runSourceAnalysis(
         : {}),
     },
     limitations: [
-      'Deterministic static and structural verification across all 12 VeriTask agents; uploaded source code is never executed or extracted to disk.',
+      'Deterministic static and structural verification across all 15 VeriTask agents; uploaded source code is never executed or extracted to disk.',
       'For live HTTP security header, route availability, and TTFB performance checks, also run the Live Website URL or Preview Environment intake.',
       'Findings are suspected until independently reproduced. Clean scans do not certify universal security or bug-free status.',
     ],
@@ -2126,10 +2331,21 @@ export async function scanLiveUrl(
   const findings: Finding[] = [];
   const rulesRun = new Set<string>();
   const checksPerAgent = initChecksMap();
-  const notApplicableAgents = new Set<AgentName>(['VeriDatabase']);
+  const notApplicableAgents = new Set<AgentName>([
+    'VeriDatabase',
+    'VeriDeps',
+    'VeriChain',
+    'VeriQuantum',
+  ]);
   const agentNotes: Partial<Record<AgentName, string>> = {
     VeriDatabase:
       'Live URL probe cannot inspect private SQL migrations directly; upload ZIP or connect GitHub for RLS/DDL database audits.',
+    VeriDeps:
+      'Live URL probe cannot read dependency manifests; upload ZIP or connect GitHub to audit dependencies.',
+    VeriChain:
+      'Live URL probe cannot read contract source; upload ZIP or connect GitHub to audit smart contracts.',
+    VeriQuantum:
+      'Live URL probe cannot inspect cryptographic source; upload ZIP or connect GitHub for post-quantum readiness.',
   };
 
   function addFinding(input: {
@@ -2765,6 +2981,9 @@ export async function scanScreenshots(
     'VeriAPI',
     'VeriArchitecture',
     'VeriDeploy',
+    'VeriDeps',
+    'VeriChain',
+    'VeriQuantum',
   ]);
 
   const events: EvidenceEvent[] = [
@@ -2958,6 +3177,9 @@ export async function scanStandaloneSpec(
     'VeriPerformance',
     'VeriArchitecture',
     'VeriDeploy',
+    'VeriDeps',
+    'VeriChain',
+    'VeriQuantum',
   ]);
 
   const lower = trimmed.toLowerCase();
