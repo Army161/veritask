@@ -417,6 +417,132 @@ const LINE_RULES: LineRule[] = [
     fix: 'Compare this marker against your project requirements; implement or document the missing behavior and add a regression test.',
     evidenceNote: 'Unfinished work marker detected in source file.',
   },
+  {
+    rule: 'path-traversal',
+    severity: 'high',
+    agent: 'VeriSecurity',
+    category: 'Security',
+    pattern:
+      /\b(?:sendFile|download|readFile(?:Sync)?|createReadStream)\s*\([^)]*\b(?:req|request)\.(?:query|body|params)\b/,
+    excludePattern: /\bbasename\s*\(/,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'],
+    title: 'Path traversal: request input used as a file path',
+    problem:
+      'A request value is passed into a filesystem path (sendFile/readFile/createReadStream) without normalization.',
+    impact:
+      'An attacker can send ../ sequences to read arbitrary files outside the intended directory (e.g. /etc/passwd, .env).',
+    fix: 'Resolve to a fixed root and strip directory parts: use path.basename on the input, or res.sendFile(name, { root }) with a validated name, and reject any path containing "..".',
+    evidenceNote: 'File-serving call reads request input directly into a path on the same line.',
+    criticalOnRequestInput: false,
+  },
+  {
+    rule: 'open-redirect',
+    severity: 'medium',
+    agent: 'VeriSecurity',
+    category: 'Security',
+    pattern: /\.redirect\s*\([^)]*\b(?:req|request)\.(?:query|body|params|headers)\b/,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'],
+    title: 'Open redirect from unvalidated request input',
+    problem: 'A redirect target is taken directly from request input without an allowlist check.',
+    impact:
+      'Attackers can craft links that bounce users through your trusted domain to a phishing or malware site.',
+    fix: 'Redirect only to an allowlist of known internal paths, or validate that the target is a same-origin relative path before calling redirect.',
+    evidenceNote: 'redirect() receives request input directly on the same line.',
+  },
+  {
+    rule: 'unauthenticated-mutation',
+    severity: 'high',
+    agent: 'VeriSecurity',
+    category: 'Security',
+    pattern:
+      /\.(?:delete|put|patch)\s*\(\s*['"][^'"]*['"]\s*,\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?:=>|\{))/i,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'],
+    title: 'State-changing route with no authentication/authorization',
+    problem:
+      'A DELETE/PUT/PATCH route attaches its handler directly after the path, with no auth middleware in between.',
+    impact:
+      'Any unauthenticated caller can modify or delete records belonging to any user.',
+    fix: 'Add an authentication/authorization middleware (e.g. requireAuth) before the handler, and scope the query to the caller’s own records; add a test that an unauthenticated request is rejected.',
+    evidenceNote: 'Mutating route defined with no middleware argument between path and handler.',
+  },
+  {
+    rule: 'ts-ignore-suppression',
+    severity: 'low',
+    agent: 'VeriCode',
+    category: 'Code quality',
+    pattern: /@ts-ignore\b|@ts-nocheck\b/,
+    extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'],
+    title: 'Suppressed TypeScript type error (@ts-ignore)',
+    problem: 'A `@ts-ignore` or `@ts-nocheck` directive silences a TypeScript type error instead of fixing it.',
+    impact: 'Hidden type errors can mask real null, undefined, or shape bugs that surface at runtime.',
+    fix: 'Remove the suppression and fix the underlying type, or narrow with a guard; use `@ts-expect-error` with a comment only when a failure is intended and tested.',
+    evidenceNote: 'TypeScript suppression directive matched in source.',
+  },
+  {
+    rule: 'leftover-console',
+    severity: 'low',
+    agent: 'VeriCode',
+    category: 'Code quality',
+    pattern: /\bconsole\.(?:log|debug)\s*\(/,
+    extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'],
+    title: 'Leftover console.log debug statement',
+    problem: 'A `console.log`/`console.debug` call remains in application source.',
+    impact: 'Debug logging can leak data to the console in production and adds noise to logs.',
+    fix: 'Remove the debug call or route it through a structured logger with a level, and enable eslint no-console in CI.',
+    evidenceNote: 'Standalone console.log/debug call matched.',
+  },
+  {
+    rule: 'tsconfig-not-strict',
+    severity: 'low',
+    agent: 'VeriArchitecture',
+    category: 'Architecture',
+    pattern: /"strict"\s*:\s*false/,
+    extensions: ['.json'],
+    title: 'TypeScript strict mode disabled in tsconfig',
+    problem: 'A tsconfig declares `"strict": false`, turning off the strict family of type checks.',
+    impact: 'Without strict mode, null/undefined and implicit-any bugs pass the type checker and reach runtime.',
+    fix: 'Set `"strict": true` and fix the resulting errors; enable it incrementally with the individual strict flags if needed.',
+    evidenceNote: 'tsconfig strict flag explicitly set to false.',
+  },
+  {
+    rule: 'stub-501-route',
+    severity: 'medium',
+    agent: 'VeriFunction',
+    category: 'Functionality',
+    pattern: /\.(?:status|sendStatus)\s*\(\s*501\s*\)|\b501\b[^\n\d]{0,40}not\s*implemented/i,
+    extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py'],
+    title: 'Stub route returns 501 Not Implemented',
+    problem: 'A route responds with HTTP 501 / "Not implemented" instead of real behavior.',
+    impact: 'A promised feature is wired up but does nothing, failing users who rely on it.',
+    fix: 'Implement the route’s behavior and add a test, or remove the route and the promise of it from the product spec.',
+    evidenceNote: 'HTTP 501 / not-implemented stub response matched.',
+  },
+  {
+    rule: 'html-missing-lang',
+    severity: 'medium',
+    agent: 'VeriDesign',
+    category: 'UI / UX design',
+    pattern: /<html\b(?![^>]*\blang\s*=)[^>]*>/i,
+    extensions: ['.html'],
+    title: '<html> element missing lang attribute',
+    problem: 'The root `<html>` element has no `lang` attribute.',
+    impact: 'Screen readers and translation tools cannot determine the document language (WCAG 3.1.1).',
+    fix: 'Add a `lang` attribute to `<html>` (e.g. `<html lang="en">`).',
+    evidenceNote: 'Root <html> tag without a lang attribute matched.',
+  },
+  {
+    rule: 'fixed-pixel-width',
+    severity: 'low',
+    agent: 'VeriDesign',
+    category: 'UI / UX design',
+    pattern: /(?:^|[^a-z-])width\s*:\s*[1-9]\d{2,}\s*px/i,
+    extensions: ['.html', '.jsx', '.tsx', '.css', '.scss'],
+    title: 'Fixed pixel width breaks responsive layout',
+    problem: 'A hard-coded `width: NNNpx` (≥100px) is used instead of a fluid or max-width value.',
+    impact: 'The layout overflows and forces horizontal scrolling on phones and small viewports.',
+    fix: 'Use max-width with a relative unit (%, rem, vw) or a responsive container so the layout adapts.',
+    evidenceNote: 'Hard-coded large pixel width matched in markup or styles.',
+  },
 ];
 
 export interface VirtualFileInput {
@@ -465,6 +591,8 @@ function isBinaryBuffer(buf: Buffer): boolean {
 
 
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
+/** Images larger than this are flagged as an oversized web asset (VeriPerformance). */
+const OVERSIZED_IMAGE_BYTES = 500 * 1024;
 
 /** True when a file with an image extension does not begin with that format's magic bytes. */
 function imageMagicMismatch(ext: string, buf: Buffer): boolean {
@@ -941,6 +1069,7 @@ export async function scanZipBuffer(
   const virtualFiles: VirtualFileInput[] = [];
   const skippedPaths: string[] = [];
   const spoofedMedia: string[] = [];
+  const largeImages: { path: string; bytes: number }[] = [];
   let expandedTotal = 0;
 
   for (const name of entryNames) {
@@ -978,6 +1107,8 @@ export async function scanZipBuffer(
         try {
           const imgRaw = await entry.async('nodebuffer');
           if (imageMagicMismatch(ext, imgRaw)) spoofedMedia.push(cleanPath);
+          if (imgRaw.length > OVERSIZED_IMAGE_BYTES)
+            largeImages.push({ path: cleanPath, bytes: imgRaw.length });
         } catch {
           /* unreadable entry: leave to normal skip */
         }
@@ -1007,7 +1138,14 @@ export async function scanZipBuffer(
   }
 
   const archiveSha256 = crypto.createHash('sha256').update(blob).digest('hex');
-  return runSourceAnalysis(virtualFiles, skippedPaths, archiveSha256, options, spoofedMedia);
+  return runSourceAnalysis(
+    virtualFiles,
+    skippedPaths,
+    archiveSha256,
+    options,
+    spoofedMedia,
+    largeImages
+  );
 }
 
 export async function scanVirtualFiles(
@@ -1025,6 +1163,7 @@ export async function scanVirtualFiles(
   const accepted: VirtualFileInput[] = [];
   const skippedPaths: string[] = [];
   const spoofedMedia: string[] = [];
+  const largeImages: { path: string; bytes: number }[] = [];
   let totalBytes = 0;
   const archiveHash = crypto.createHash('sha256');
 
@@ -1050,7 +1189,11 @@ export async function scanVirtualFiles(
     const base = getBaseName(cleanPath);
     const ext = getExtension(cleanPath);
 
-    if (IMAGE_EXT.has(ext) && imageMagicMismatch(ext, buf)) spoofedMedia.push(cleanPath);
+    if (IMAGE_EXT.has(ext)) {
+      if (imageMagicMismatch(ext, buf)) spoofedMedia.push(cleanPath);
+      if (buf.length > OVERSIZED_IMAGE_BYTES)
+        largeImages.push({ path: cleanPath, bytes: buf.length });
+    }
 
     if (
       parts.some((p) => SKIP_DIRS.has(p)) ||
@@ -1068,7 +1211,14 @@ export async function scanVirtualFiles(
     accepted.push({ path: cleanPath, content: buf });
   }
 
-  return runSourceAnalysis(accepted, skippedPaths, archiveHash.digest('hex'), options, spoofedMedia);
+  return runSourceAnalysis(
+    accepted,
+    skippedPaths,
+    archiveHash.digest('hex'),
+    options,
+    spoofedMedia,
+    largeImages
+  );
 }
 
 export async function scanGitHubRepo(
@@ -1134,7 +1284,8 @@ function runSourceAnalysis(
   skippedPaths: string[],
   archiveSha256: string,
   options: ScanOptions,
-  spoofedMedia: string[] = []
+  spoofedMedia: string[] = [],
+  largeImages: { path: string; bytes: number }[] = []
 ): VerificationRun {
   const startedAt = performance.now();
   const runId = crypto.randomUUID();
@@ -1288,34 +1439,84 @@ function runSourceAnalysis(
     }
   }
 
-  // 2. VeriDatabase: SQL RLS & primary key checks
+  // 2. VeriDatabase: per-table RLS + primary-key checks
   if (scopeSet.has('VeriDatabase')) {
     rulesRun.add('rls-not-enabled');
+    rulesRun.add('table-no-primary-key');
     for (const file of decodedFiles) {
-      if (file.ext === '.sql' && /CREATE\s+TABLE/i.test(file.text)) {
-        checksPerAgent.VeriDatabase += 1;
-        const hasRls = /ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(file.text);
-        const hasPolicy = /CREATE\s+POLICY/i.test(file.text);
-        if (!hasRls || !hasPolicy) {
+      if (file.ext !== '.sql' || !/CREATE\s+TABLE/i.test(file.text)) continue;
+      checksPerAgent.VeriDatabase += 1;
+
+      // Tables whose RLS is enabled AND have at least one policy referencing them.
+      const rlsEnabled = new Set<string>();
+      const policied = new Set<string>();
+      for (const l of file.lines) {
+        const e = l.match(
+          /ALTER\s+TABLE\s+["']?(\w+)["']?\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i
+        );
+        if (e) rlsEnabled.add(e[1].toLowerCase());
+        const p = l.match(/CREATE\s+POLICY\b.*\bON\s+["']?(\w+)/i);
+        if (p) policied.add(p[1].toLowerCase());
+      }
+
+      for (let i = 0; i < file.lines.length; i++) {
+        const m = file.lines[i].match(
+          /^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["']?(\w+)/i
+        );
+        if (!m) continue;
+        const table = m[1];
+        const key = table.toLowerCase();
+        // Collect the table body until the statement-closing ");".
+        let body = file.lines[i];
+        let end = i;
+        for (let j = i; j < file.lines.length; j++) {
+          body = j === i ? file.lines[j] : `${body}\n${file.lines[j]}`;
+          if (/\)\s*;/.test(file.lines[j])) {
+            end = j;
+            break;
+          }
+        }
+        const hasPk = /PRIMARY\s+KEY/i.test(body);
+        const hasRls = rlsEnabled.has(key) && policied.has(key);
+
+        if (!hasRls) {
           addFinding({
             rule: 'rls-not-enabled',
             severity: 'critical',
             agent: 'VeriDatabase',
             category: 'Database integrity',
             path: file.path,
-            line: 1,
-            title: 'Database access is not restricted (RLS missing)',
+            line: i + 1,
+            title: `Table "${table}" has no row-level security (RLS) policy`,
             problem:
-              'The SQL migration creates application tables without enabling Row-Level Security (RLS) and ownership policies.',
+              'A SQL table is created without ENABLE ROW LEVEL SECURITY and an ownership CREATE POLICY.',
             impact:
               'Users or client tokens may be able to read, modify, or delete records belonging to other accounts.',
-            fix: 'Inspect the affected database tables and access policies. Implement ownership-based authorization and ENABLE ROW LEVEL SECURITY with explicit CREATE POLICY rules. Add tests proving one authenticated user cannot access another user’s records.',
+            fix: `Run ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY and add a CREATE POLICY scoping rows to their owner. Add a test proving one user cannot access another user’s rows.`,
             evidenceSummary: [
-              'CREATE TABLE statements detected in SQL migration.',
-              !hasRls
-                ? 'Row-level security (ENABLE ROW LEVEL SECURITY) not found in migration.'
-                : 'Row-level security enabled, but no CREATE POLICY statements found.',
-              'Cross-account access risk requires independent confirmation against runtime DB config.',
+              `CREATE TABLE ${table} found at ${file.path}:${i + 1}.`,
+              rlsEnabled.has(key)
+                ? 'RLS enabled but no CREATE POLICY references this table.'
+                : 'No ENABLE ROW LEVEL SECURITY found for this table.',
+            ],
+          });
+        }
+
+        if (!hasPk) {
+          addFinding({
+            rule: 'table-no-primary-key',
+            severity: 'medium',
+            agent: 'VeriDatabase',
+            category: 'Database integrity',
+            path: file.path,
+            line: i + 1,
+            title: `Table "${table}" has no PRIMARY KEY`,
+            problem: 'A SQL table is created with no PRIMARY KEY constraint.',
+            impact:
+              'Rows cannot be uniquely addressed, replication and upserts break, and duplicates accumulate silently.',
+            fix: `Add a primary key to ${table} (e.g. an id column with PRIMARY KEY, or a composite key) and backfill before enforcing it.`,
+            evidenceSummary: [
+              `CREATE TABLE ${table} (lines ${i + 1}-${end + 1}) declares no PRIMARY KEY.`,
             ],
           });
         }
@@ -1415,6 +1616,22 @@ function runSourceAnalysis(
             evidenceSummary: [`Scanned ${file.path}; no non-root USER directive found.`],
           } as Parameters<typeof addFinding>[0]);
         }
+        rulesRun.add('dockerfile-no-healthcheck');
+        if (!/^\s*HEALTHCHECK\b/im.test(file.text)) {
+          addFinding({
+            rule: 'dockerfile-no-healthcheck',
+            severity: 'low',
+            agent: 'VeriDeploy',
+            category: 'Deployment readiness',
+            path: file.path,
+            line: null,
+            title: 'Dockerfile has no HEALTHCHECK instruction',
+            problem: 'The container image declares no HEALTHCHECK, so the runtime cannot tell if the app is actually serving.',
+            impact: 'Orchestrators keep routing traffic to a hung or crashed container because it still looks "running".',
+            fix: 'Add a HEALTHCHECK that probes a lightweight liveness/readiness endpoint (e.g. GET /health) and returns non-zero on failure.',
+            evidenceSummary: [`Scanned ${file.path}; no HEALTHCHECK instruction found.`],
+          });
+        }
       }
     }
   }
@@ -1473,16 +1690,300 @@ function runSourceAnalysis(
     }
   }
 
-  // 6. VeriFunction: Static functional workflow checks
+  // 6. VeriFunction: Static functional workflow checks + test-suite presence
   if (scopeSet.has('VeriFunction')) {
     rulesRun.add('functional-handler-audit');
     checksPerAgent.VeriFunction = Math.max(1, checksPerAgent.VeriFunction + 1);
+
+    // F04: a real project (has package.json) that ships no test suite.
+    rulesRun.add('no-test-suite');
+    const pkg = decodedFiles.find((f) => f.base === 'package.json');
+    if (pkg) {
+      checksPerAgent.VeriFunction += 1;
+      const hasTestFiles = decodedFiles.some(
+        (f) =>
+          /(?:^|\/)(?:tests?|__tests__|spec|e2e)\//i.test(f.path) ||
+          /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(f.path)
+      );
+      let testScript = '';
+      try {
+        testScript = String(JSON.parse(pkg.text)?.scripts?.test ?? '');
+      } catch {
+        testScript = '';
+      }
+      const placeholderTest =
+        testScript.trim() === '' ||
+        /no\s*tests?|not?\s*implemented|exit\s*[01]|echo\b|missing/i.test(testScript);
+      if (!hasTestFiles && placeholderTest) {
+        addFinding({
+          rule: 'no-test-suite',
+          severity: 'medium',
+          agent: 'VeriFunction',
+          category: 'Functionality',
+          path: pkg.path,
+          line: null,
+          title: 'No automated test suite found in project',
+          problem:
+            'The project has a package manifest but no test files and no real test script (the "test" script is a placeholder).',
+          impact:
+            'Without tests, regressions ship silently and every reviewer and coding agent must re-verify behavior by hand.',
+          fix: 'Add a test runner and at least smoke tests for the core routes/flows, wire a real "test" script, and run it in CI.',
+          evidenceSummary: [
+            `Found ${pkg.path} with no test files and test script = ${JSON.stringify(testScript)}.`,
+          ],
+        });
+      }
+    }
   }
 
-  // 7. VeriPerformance: Static payload & script checks
+  // 6b. VeriDesign: HTML document-level accessibility/SEO checks
+  if (scopeSet.has('VeriDesign')) {
+    rulesRun.add('html-document-checks');
+    for (const file of decodedFiles) {
+      if (file.ext !== '.html') continue;
+      const t = file.text;
+      const hasHead = /<head\b/i.test(t);
+      const hasBody = /<body\b/i.test(t);
+      checksPerAgent.VeriDesign += 1;
+
+      if (hasHead && !/<title\b[^>]*>/i.test(t)) {
+        addFinding({
+          rule: 'html-document-checks',
+          severity: 'medium',
+          agent: 'VeriDesign',
+          category: 'UI / UX design',
+          path: file.path,
+          line: null,
+          title: 'Page has no <title> element',
+          problem: 'The document <head> declares no <title>.',
+          impact: 'Browser tabs, bookmarks, and search results show the URL instead of a readable title.',
+          fix: 'Add a concise, descriptive <title> inside <head>.',
+          evidenceSummary: [`No <title> element found in ${file.path}.`],
+        });
+      }
+
+      if (hasHead && !/<meta\b[^>]*name\s*=\s*["']viewport["']/i.test(t)) {
+        addFinding({
+          rule: 'html-document-checks',
+          severity: 'medium',
+          agent: 'VeriDesign',
+          category: 'UI / UX design',
+          path: file.path,
+          line: null,
+          title: 'No responsive viewport meta tag',
+          problem: 'The document has no <meta name="viewport"> tag.',
+          impact: 'Mobile browsers render at desktop width and zoom out, making the page unreadable on phones.',
+          fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1"> to <head>.',
+          evidenceSummary: [`No viewport meta tag found in ${file.path}.`],
+        });
+      }
+
+      if (hasBody && !/<h1\b/i.test(t)) {
+        addFinding({
+          rule: 'html-document-checks',
+          severity: 'low',
+          agent: 'VeriDesign',
+          category: 'UI / UX design',
+          path: file.path,
+          line: null,
+          title: 'Page has no <h1> heading',
+          problem: 'The document body contains no top-level <h1> heading.',
+          impact: 'Screen-reader users and search engines lose the primary heading that describes the page.',
+          fix: 'Add a single descriptive <h1> as the main heading of the page.',
+          evidenceSummary: [`No <h1> element found in ${file.path}.`],
+        });
+      }
+
+      // D05: a non-trivial input with no associated <label> or aria-label.
+      const inputMatch = file.lines.findIndex(
+        (l) =>
+          /<input\b/i.test(l) &&
+          !/type\s*=\s*["'](?:hidden|submit|button|reset|image)["']/i.test(l) &&
+          !/\baria-label(?:ledby)?\s*=/i.test(l)
+      );
+      if (inputMatch !== -1 && !/<label\b/i.test(t)) {
+        checksPerAgent.VeriDesign += 1;
+        addFinding({
+          rule: 'input-missing-label',
+          severity: 'medium',
+          agent: 'VeriDesign',
+          category: 'UI / UX design',
+          path: file.path,
+          line: inputMatch + 1,
+          title: 'Form input has no associated label',
+          problem: 'An <input> has no <label>, aria-label, or aria-labelledby.',
+          impact: 'Screen-reader users cannot tell what the field is for (WCAG 1.3.1 / 4.1.2).',
+          fix: 'Add a <label for="id"> tied to the input’s id, or an aria-label on the input.',
+          evidenceSummary: [`Unlabeled input at ${file.path}:${inputMatch + 1}; no <label> element in the document.`],
+        });
+      }
+    }
+  }
+
+  // 6c. VeriCode: floating (un-awaited) promise from a local async function
+  if (scopeSet.has('VeriCode')) {
+    rulesRun.add('floating-promise');
+    for (const file of decodedFiles) {
+      if (!['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'].includes(file.ext)) continue;
+      const asyncNames = new Set<string>();
+      for (const m of file.text.matchAll(/\basync\s+function\s+(\w+)/g)) asyncNames.add(m[1]);
+      for (const m of file.text.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*async\b/g))
+        asyncNames.add(m[1]);
+      if (asyncNames.size === 0) continue;
+      checksPerAgent.VeriCode += 1;
+      for (let i = 0; i < file.lines.length; i++) {
+        const l = file.lines[i];
+        const call = l.match(/^\s*(\w+)\s*\(/);
+        if (!call || !asyncNames.has(call[1])) continue;
+        if (/\b(?:await|return|yield|void)\b|=>|=|\.then\b|\.catch\b/.test(l)) continue;
+        addFinding({
+          rule: 'floating-promise',
+          severity: 'medium',
+          agent: 'VeriCode',
+          category: 'Code quality',
+          path: file.path,
+          line: i + 1,
+          title: 'Async result not awaited (floating promise)',
+          problem: `A call to async function "${call[1]}()" is not awaited, returned, or caught.`,
+          impact:
+            'The promise runs detached: errors are swallowed as unhandled rejections and ordering is not guaranteed.',
+          fix: `Await the call (await ${call[1]}(...)), return it, or attach .catch for fire-and-forget with explicit error handling.`,
+          evidenceSummary: [`Un-awaited async call at ${file.path}:${i + 1}.`],
+        });
+        break; // one representative finding per file is enough
+      }
+    }
+  }
+
+  // 7. VeriPerformance: Static payload & script checks + oversized image assets
   if (scopeSet.has('VeriPerformance')) {
     rulesRun.add('static-performance-audit');
     checksPerAgent.VeriPerformance = Math.max(1, checksPerAgent.VeriPerformance + 1);
+
+    rulesRun.add('oversized-image');
+    for (const img of largeImages) {
+      checksPerAgent.VeriPerformance += 1;
+      const kb = Math.round(img.bytes / 1024);
+      addFinding({
+        rule: 'oversized-image',
+        severity: 'medium',
+        agent: 'VeriPerformance',
+        category: 'Performance',
+        path: img.path,
+        line: null,
+        title: `Oversized image asset (${kb} KB)`,
+        problem: `${img.path} ships at ${kb} KB, well above a reasonable web budget.`,
+        impact: 'Large images dominate page weight, slowing Largest Contentful Paint on slow connections.',
+        fix: 'Compress and resize the image, serve modern formats (WebP/AVIF) with responsive srcset, and lazy-load below-the-fold images.',
+        evidenceSummary: [`${img.path} is ${kb} KB (${img.bytes} bytes).`],
+      });
+    }
+  }
+
+  // 7b. VeriSpec: in-project PRD/spec requirement coverage + section completeness
+  if (scopeSet.has('VeriSpec')) {
+    rulesRun.add('prd-requirement-coverage');
+    // Generic English / CRUD words: too common to be a reliable "feature is built"
+    // signal, so they never force a coverage finding on their own.
+    const SPEC_STOP = new Set([
+      'with', 'that', 'this', 'from', 'have', 'must', 'should', 'user', 'users',
+      'page', 'system', 'their', 'them', 'they', 'your', 'admin', 'admins', 'able',
+      'when', 'only', 'each', 'into', 'over', 'account', 'accounts', 'using', 'own',
+      'history', 'order', 'orders', 'login', 'logging', 'delete', 'deletes', 'email',
+      'emails', 'password', 'passwords', 'create', 'creates', 'update', 'updates',
+      'list', 'lists', 'return', 'returns', 'signed', 'wrong', 'valid', 'invalid',
+      'online', 'store', 'data', 'input', 'view', 'edit', 'save', 'load', 'name',
+      'add', 'get', 'set', 'new', 'all', 'the', 'and', 'for', 'can', 'has', 'out',
+      'via', 'log', 'any', 'use', 'let', 'its', 'per', 'see', 'own',
+    ]);
+    const implCorpus = decodedFiles
+      .filter((f) => f.ext !== '.md' && f.ext !== '.txt')
+      .map((f) => `${f.path}\n${f.text}`)
+      .join('\n')
+      .toLowerCase();
+
+    for (const file of decodedFiles) {
+      if (file.ext !== '.md') continue;
+      if (!/\b(?:prd|spec|requirement)/i.test(file.path) && !/##?\s*Requirements?/i.test(file.text))
+        continue;
+      checksPerAgent.VeriSpec += 1;
+
+      // SP01/SP02: requirement bullets whose feature keywords are absent from the
+      // code. Only bullets inside the "Requirements" section count — acceptance
+      // tests and other sections are not feature requirements.
+      let inRequirements = false;
+      for (let i = 0; i < file.lines.length; i++) {
+        const heading = file.lines[i].match(/^#{1,6}\s*(.+)$/);
+        if (heading) {
+          inRequirements = /^requirements?\b/i.test(heading[1].trim());
+          continue;
+        }
+        if (!inRequirements) continue;
+        const bullet = file.lines[i].match(/^\s*[-*]\s+(.*\S)/);
+        if (!bullet) continue;
+        const req = bullet[1].trim();
+        if (req.length < 8) continue;
+        const keywords = req
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !SPEC_STOP.has(w));
+        if (keywords.length === 0) continue;
+        const missing = keywords.filter((kw) => !implCorpus.includes(kw));
+        if (missing.length === 0) continue;
+        addFinding({
+          rule: 'prd-requirement-coverage',
+          severity: 'medium',
+          agent: 'VeriSpec',
+          category: 'Requirements coverage',
+          path: file.path,
+          line: i + 1,
+          title: `Requirement may not be built: "${req.slice(0, 68)}"`,
+          problem:
+            'A requirement names a feature whose key terms do not appear anywhere in the scanned implementation.',
+          impact: 'A promised product feature may be missing or only stubbed before release.',
+          fix: `Confirm whether "${req}" is implemented. If missing, build it with tests; if intentionally dropped, remove it from the spec. Missing terms: ${missing.slice(0, 4).join(', ')}.`,
+          evidenceSummary: [
+            `Requirement at ${file.path}:${i + 1}; terms not found in code: ${missing.slice(0, 4).join(', ')}.`,
+          ],
+        });
+      }
+
+      // SP03: PRD has requirements but is missing core sections.
+      if (/##?\s*Requirements?/i.test(file.text)) {
+        const headings = [...file.text.matchAll(/^#{1,6}\s*(.+)$/gm)].map((m) =>
+          m[1].toLowerCase()
+        );
+        const sectionWant: [RegExp, string][] = [
+          [/security/, 'Security'],
+          [/auth/, 'Authentication/authorization'],
+          [/data|model/, 'Data model'],
+          [/error|handling/, 'Error handling'],
+          [/test|acceptance/, 'Acceptance tests'],
+        ];
+        const missingSections = sectionWant
+          .filter(([re]) => !headings.some((h) => re.test(h)))
+          .map(([, name]) => name);
+        if (missingSections.length > 0) {
+          checksPerAgent.VeriSpec += 1;
+          addFinding({
+            rule: 'prd-missing-sections',
+            severity: 'medium',
+            agent: 'VeriSpec',
+            category: 'Requirements coverage',
+            path: file.path,
+            line: null,
+            title: 'PRD is missing security/auth/data/error/test sections',
+            problem: `The spec lists requirements but has no section for: ${missingSections.join(', ')}.`,
+            impact:
+              'Without these sections, security, authorization, data integrity, error handling, and acceptance criteria go unspecified and unbuilt.',
+            fix: `Add the missing sections (${missingSections.join(', ')}) with concrete, testable acceptance criteria.`,
+            evidenceSummary: [
+              `${file.path} has a Requirements section but no: ${missingSections.join(', ')}.`,
+            ],
+          });
+        }
+      }
+    }
   }
 
   // 8. VeriSpec: Optional PRD / Specification requirement keyword coverage

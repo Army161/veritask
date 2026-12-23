@@ -165,5 +165,16 @@ export const SAMPLE_FIXTURE_V2: {
       path: 'config/server.py',
       content: 'import os\nDEBUG = os.getenv("ENV") == "development"\nPORT = 8000\n',
     },
+    {
+      path: 'tests/calc.test.ts',
+      content: [
+        'import { evaluateExpression } from "../src/utils/calc";',
+        'import { test } from "node:test";',
+        'import assert from "node:assert/strict";',
+        'test("parses numeric input", () => {',
+        '  assert.equal(evaluateExpression("42"), 42);',
+        '});',
+      ].join('\n'),
+    },
   ],
 };

@@ -25,6 +25,10 @@ const REQUIRED_CAUGHT = [
   'C01', 'C03', 'D04', 'D08', 'F01', 'F02', 'A03', 'P01', 'P02', 'DP01', 'DP02', 'SP04',
   // round 1: security + API
   'S05', 'S10', 'S11', 'S12', 'S14', 'A01', 'A02',
+  // round 2: security, code, design, db, perf, arch, spec, function
+  'S08', 'S09', 'S13', 'C02', 'C04', 'C05',
+  'D01', 'D02', 'D03', 'D05', 'D06', 'D07',
+  'DB02', 'DB03', 'P03', 'R03', 'SP01', 'SP02', 'SP03', 'F03', 'F04', 'DP03',
 ];
 const MUST_BE_CRITICAL = ['S04', 'S05', 'S06', 'S07'];
 
