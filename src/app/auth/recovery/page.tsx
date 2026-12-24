@@ -12,11 +12,13 @@ export default function RecoveryPage() {
   const [devTokenHint, setDevTokenHint] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function requestReset(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       const res = await fetch('/api/auth/recovery', {
@@ -24,9 +26,18 @@ export default function RecoveryPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'request', email }),
       });
-      const data = (await res.json()) as { localDevToken?: string | null; error?: string };
+      const data = (await res.json()) as {
+        localDevToken?: string | null;
+        available?: boolean;
+        note?: string;
+        error?: string;
+      };
       if (!res.ok) {
         setError(data.error || 'Could not start recovery.');
+        return;
+      }
+      if (data.available === false) {
+        setNotice(data.note || 'Password recovery is not available yet.');
         return;
       }
       if (data.localDevToken) {
@@ -94,8 +105,13 @@ export default function RecoveryPage() {
               </div>
             </div>
             {error && <p className="text-xs text-[#FF6977]">{error}</p>}
+            {notice && (
+              <p role="status" className="text-xs text-[#CBD5E1]">
+                {notice}
+              </p>
+            )}
             <button type="submit" disabled={busy} className="vt-btn-primary w-full py-2.5 text-sm">
-              Generate recovery token
+              Request password reset
             </button>
           </form>
         )}
