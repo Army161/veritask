@@ -49,3 +49,7 @@ e2e/*.json
 
 .vercel
 .env*
+
+# Python local audit worker bytecode
+__pycache__/
+*.pyc

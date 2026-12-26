@@ -1,3 +1,4 @@
+import type { ApprovalRecord } from './approval';
 import type { AgentName, Severity } from '../types';
 
 export const AUDIT_STAGES = [
@@ -73,4 +74,5 @@ export interface Engagement {
   authorization: string; scope: string; exclusions: string; baseline: Baseline;
   candidates: AuditCandidate[]; stages: StageRecord[]; revision: number; createdAt: string;
   report?: ReportEnvelope;
+  approval?: ApprovalRecord;
 }

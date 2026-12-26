@@ -91,3 +91,12 @@ Legacy URL verification still requires a dedicated egress/DNS-rebinding review
 before offering it to untrusted multi-tenant clients.
 
 Run `node --import tsx tests/audit.test.ts` and `npx tsc --noEmit` before review.
+
+## Phase 2: security tool worker, professional reports and scoped approval
+See [Security audit operations](docs/SECURITY-AUDIT-OPERATIONS.md) for the five
+opt-in isolated static tool adapters, external lab imports, optional local AI
+advisory assistant, Markdown/PDF/DOCX and signed export package, and the separate
+disabled-by-default, version-specific approval policy. No tool runs in the
+Vercel request path. Production deployment, qualified policy review, real
+isolated-worker compatibility testing and separate trust-key enrollment are
+required before public issuance; this is not accreditation.

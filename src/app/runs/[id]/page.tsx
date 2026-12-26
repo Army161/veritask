@@ -1178,6 +1178,9 @@ function RunReportContent() {
                 <Award className="h-4 w-4" />
                 <span>Download Signed Receipt (JSON)</span>
               </button>
+              {([['md','Markdown'],['pdf','PDF'],['docx','Word'],['zip','Export package']] as const).map(([format,label]) => (
+                <a key={format} href={'/api/runs/'+run.id+'/export?format='+format} className="vt-btn-secondary px-4 py-2 text-xs font-semibold">{label}</a>
+              ))}
               <button
                 type="button"
                 onClick={() =>
