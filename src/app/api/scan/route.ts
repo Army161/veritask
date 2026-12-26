@@ -204,7 +204,7 @@ export async function POST(request: Request) {
           {
             url: targetUrl,
             crawlLinks: body.crawlLinks !== false,
-            probeSensitive: body.probeSensitive !== false,
+            probeSensitive: false,
             isPreview: false,
           },
           {
@@ -246,7 +246,7 @@ export async function POST(request: Request) {
           {
             url: previewUrl,
             crawlLinks: true,
-            probeSensitive: true,
+            probeSensitive: false,
             customHeaders,
             expectedRoutes: body.expectedRoutes,
             productionUrl: body.productionUrl,

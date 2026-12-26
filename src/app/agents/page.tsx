@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Bot, CheckCircle2, ChevronDown, ChevronUp, Cpu, Sparkles } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { AGENT_REGISTRY } from '@/lib/agents/registry';
+import { SPECIALISTS, AUDIT_PLAYBOOKS } from '@/lib/audits/model';
 import { ALL_AGENTS, type AgentName } from '@/lib/types';
 
 export default function AgentsPage() {
@@ -16,17 +17,22 @@ export default function AgentsPage() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-white">
-              12 Specialized Verification Agents
+              {ALL_AGENTS.length} Specialized Verification Agents
             </h1>
             <p className="text-xs text-[#A2AFC0] max-w-2xl mt-1">
               Every VeriTask AI agent operates with dedicated domain skills, deterministic tools, and explicit execution instructions across source archives, live website URLs, GitHub repos, preview environments, screenshots, and PRDs.
             </p>
           </div>
           <Link href="/verify" className="vt-btn-primary px-5 py-2.5 text-xs">
-            Run 12-Agent Verification →
+            Run {ALL_AGENTS.length}-Agent Verification →
           </Link>
         </div>
 
+        <section className="vt-card p-5 space-y-3">
+          <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-bold text-white">8 audit lifecycle specialists</h2><Link href="/security-audits" className="text-[#25E3A2] text-sm">Open security audits →</Link></div>
+          <p className="text-xs text-[#A2AFC0]">Evidence gates and review playbooks, not autonomous pentesters. External and human steps require actual evidence.</p>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">{SPECIALISTS.map(a => <div className="rounded-lg border border-[#2D3B4D] p-3" key={a.name}><h3 className="font-semibold text-white text-sm">{a.name}</h3><p className="text-xs text-[#25E3A2]">{a.mode}</p><ul className="text-xs text-[#CBD5E1] list-disc pl-4 mt-2">{a.skills.map(skill => <li key={skill}>{skill}</li>)}</ul></div>)}</div>
+        </section>
         <div className="grid md:grid-cols-2 gap-4">
           {ALL_AGENTS.map((name) => {
             const def = AGENT_REGISTRY[name];
@@ -83,6 +89,7 @@ export default function AgentsPage() {
                     </div>
                   </div>
 
+                  <div className="text-xs text-[#CBD5E1]"><div className="font-semibold text-[#25E3A2]">Audit review playbook (guided)</div><ul className="list-disc pl-4">{AUDIT_PLAYBOOKS[name].map(skill => <li key={skill}>{skill}</li>)}</ul></div>
                   {/* Expandable System Instructions */}
                   <div className="pt-1">
                     <button

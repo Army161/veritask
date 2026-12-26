@@ -18,6 +18,7 @@ import {
   Plug,
   Search,
   Settings,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { VeriTaskLogo } from './VeriTaskLogo';
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   { href: '/verify', label: 'Verify Project', icon: PlayCircle },
   { href: '/projects', label: 'Projects', icon: FolderKanban },
   { href: '/history', label: 'Verification History', icon: History },
+  { href: '/security-audits', label: 'Security Audits', icon: ShieldCheck },
   { href: '/agents', label: 'Verification Agents', icon: Bot },
   { href: '/integrations', label: 'Integrations & MCP', icon: Plug },
   { href: '/settings', label: 'Settings & Billing', icon: Settings },

@@ -138,6 +138,12 @@ async function zipFixture(variant: 'buggy' | 'clean'): Promise<Buffer> {
       zip.file(rel, readFileSync(path.join(root, rel)));
     }
   }
+  // .env is intentionally ignored by Git; synthesize fake benchmark-only credentials
+  // in memory so a fresh checkout includes the three documented planted cases.
+  if (variant === 'buggy' && !zip.file('.env')) {
+    zip.file('.env', ['AWS_ACCESS_KEY_ID=AKIA' + 'A'.repeat(16), '# synthetic fixture',
+      'STRIPE_SECRET_KEY=sk_live_' + 'B'.repeat(24)].join('\n'));
+  }
   // hero.png is generated, not committed.
   zip.file('public/hero.png', variant === 'buggy' ? makePng(1000, 600, 1) : makePng(120, 60, 2));
   return zip.generateAsync({ type: 'nodebuffer' });
