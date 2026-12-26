@@ -173,7 +173,7 @@ export function createVeriTaskMcpServer(user: User): McpServer {
         const name = args.project_name?.trim() || args.url.replace(/^https?:\/\//, '').split('/')[0];
         const project = await upsertProjectForUser(user.id, name, 'Live Website');
         const run = await scanLiveUrl(
-          { url: args.url, crawlLinks: args.crawl_links ?? true, probeSensitive: true },
+          { url: args.url, crawlLinks: args.crawl_links ?? true, probeSensitive: false },
           {
             userId: user.id,
             projectId: project.id,
