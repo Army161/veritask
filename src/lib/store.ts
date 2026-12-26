@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { get as blobGet, put as blobPut } from '@vercel/blob';
+import type { Engagement } from './audits/model';
+import { AuditError, createEngagement, advanceEngagement, type CreateInput, type AdvanceInput } from './audits/workflow';
 import type {
   ApiKeyRecord,
   AuditLogEntry,
@@ -13,6 +15,7 @@ import type {
 } from './types';
 
 interface DatabaseSchema {
+  auditEngagements: Engagement[];
   users: User[];
   projects: Project[];
   runs: VerificationRun[];
@@ -33,6 +36,7 @@ function useVercelBlob(): boolean {
 
 function emptyDb(): DatabaseSchema {
   return {
+    auditEngagements: [],
     users: [],
     projects: [],
     runs: [],
@@ -44,6 +48,7 @@ function emptyDb(): DatabaseSchema {
 
 function normalizeDb(parsed: Partial<DatabaseSchema>): DatabaseSchema {
   return {
+    auditEngagements: parsed.auditEngagements ?? [],
     users: parsed.users ?? [],
     projects: parsed.projects ?? [],
     runs: parsed.runs ?? [],
@@ -62,12 +67,8 @@ function readLocalDb(): DatabaseSchema {
     writeLocalDb(empty);
     return empty;
   }
-  try {
-    const raw = fs.readFileSync(LOCAL_DB_PATH, 'utf-8');
-    return normalizeDb(JSON.parse(raw) as Partial<DatabaseSchema>);
-  } catch {
-    return emptyDb();
-  }
+  const raw = fs.readFileSync(LOCAL_DB_PATH, 'utf-8');
+  return normalizeDb(JSON.parse(raw) as Partial<DatabaseSchema>);
 }
 
 function writeLocalDb(db: DatabaseSchema): void {
@@ -79,34 +80,28 @@ function writeLocalDb(db: DatabaseSchema): void {
   fs.renameSync(tmp, LOCAL_DB_PATH);
 }
 
-async function readDb(): Promise<DatabaseSchema> {
+// Conditional Blob writes prevent a stale serverless instance overwriting another tenant's state.
+// Corrupt or unavailable storage fails closed, never silently falling back to /tmp.
+async function readSnapshot(): Promise<{ db: DatabaseSchema; etag?: string }> {
   if (useVercelBlob()) {
-    try {
-      const result = await blobGet(BLOB_PATH, {
-        access: 'private',
-        useCache: false,
-      });
-      if (!result || result.statusCode !== 200 || !result.stream) {
-        return emptyDb();
-      }
-      const raw = await new Response(result.stream).text();
-      if (!raw.trim()) return emptyDb();
-      return normalizeDb(JSON.parse(raw) as Partial<DatabaseSchema>);
-    } catch {
-      return readLocalDb();
-    }
+    const result = await blobGet(BLOB_PATH, { access: 'private', useCache: false });
+    if (!result) return { db: emptyDb() };
+    if (result.statusCode !== 200 || !result.stream) throw new Error('Database unavailable.');
+    const raw = await new Response(result.stream).text();
+    return { db: normalizeDb(JSON.parse(raw) as Partial<DatabaseSchema>), etag: result.blob.etag };
   }
-  return readLocalDb();
+  if (process.env.VERCEL) throw new Error('Private persistent database storage is required on Vercel.');
+  return { db: readLocalDb() };
+}
+async function readDb(): Promise<DatabaseSchema> {
+  return (await readSnapshot()).db;
 }
 
-async function writeDb(db: DatabaseSchema): Promise<void> {
-  const serialized = JSON.stringify(db, null, 2);
+async function writeDb(db: DatabaseSchema, etag?: string): Promise<void> {
   if (useVercelBlob()) {
-    await blobPut(BLOB_PATH, serialized, {
-      access: 'private',
-      contentType: 'application/json',
-      addRandomSuffix: false,
-      allowOverwrite: true,
+    await blobPut(BLOB_PATH, JSON.stringify(db, null, 2), {
+      access: 'private', contentType: 'application/json', addRandomSuffix: false,
+      ...(etag ? { ifMatch: etag } : { allowOverwrite: false }),
     });
     return;
   }
@@ -117,9 +112,9 @@ async function writeDb(db: DatabaseSchema): Promise<void> {
 let writeChain: Promise<unknown> = Promise.resolve();
 function withWriteLock<T>(fn: (db: DatabaseSchema) => Promise<T> | T): Promise<T> {
   const next = writeChain.then(async () => {
-    const db = await readDb();
+    const { db, etag } = await readSnapshot();
     const result = await fn(db);
-    await writeDb(db);
+    await writeDb(db, etag);
     return result;
   });
   writeChain = next.catch(() => {});
@@ -242,6 +237,7 @@ export async function deleteUserAndData(userId: string): Promise<boolean> {
     const existed = db.users.some((u) => u.id === userId);
     if (!existed) return false;
     db.users = db.users.filter((u) => u.id !== userId);
+    db.auditEngagements = db.auditEngagements.filter(a => a.userId !== userId);
     db.projects = db.projects.filter((p) => p.userId !== userId);
     db.runs = db.runs.filter((r) => r.userId !== userId);
     db.apiKeys = db.apiKeys.filter((k) => k.userId !== userId);
@@ -340,6 +336,7 @@ export async function deleteProjectForUser(
     const target = db.projects.find((p) => p.userId === userId && p.id === projectId);
     if (!target) return false;
     db.projects = db.projects.filter((p) => !(p.userId === userId && p.id === projectId));
+    db.auditEngagements = db.auditEngagements.filter(a => !(a.userId === userId && a.projectId === projectId));
     db.runs = db.runs.filter((r) => !(r.userId === userId && r.projectId === projectId));
     db.auditLogs.unshift({
       id: crypto.randomUUID(),
@@ -534,4 +531,42 @@ export async function findUserByApiKey(plaintextKey: string): Promise<User | nul
 export async function listAuditLogsForUser(userId: string): Promise<AuditLogEntry[]> {
   const db = await readDb();
   return db.auditLogs.filter((l) => l.userId === userId).slice(0, 100);
+}
+
+export async function listSecurityAudits(userId: string) {
+  const db = await readDb();
+  return db.auditEngagements.filter(a => a.userId === userId).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+}
+export async function getSecurityAudit(userId: string, id: string) {
+  const db = await readDb();
+  return db.auditEngagements.find(a => a.userId === userId && a.id === id) ?? null;
+}
+export async function startSecurityAudit(userId: string, input: CreateInput) {
+  return withWriteLock(db => {
+    const run = db.runs.find(r => r.userId === userId && r.id === input.runId);
+    if (!run || !db.projects.some(p => p.userId === userId && p.id === run.projectId)) throw new AuditError('Source scan not found.');
+    if (db.auditEngagements.filter(a => a.userId === userId).length >= 20) throw new AuditError('Engagement limit reached. Export and delete an existing engagement first.');
+    const result = createEngagement(userId, run, input);
+    db.auditEngagements.push(result);
+    return result;
+  });
+}
+export async function progressSecurityAudit(userId: string, id: string, input: AdvanceInput) {
+  return withWriteLock(db => {
+    const index = db.auditEngagements.findIndex(a => a.userId === userId && a.id === id);
+    if (index === -1) return null;
+    const retestId = input.stage.step === 8 ? input.stage.retestRunId : null;
+    const retest = retestId ? db.runs.find(r => r.userId === userId && r.id === retestId) : undefined;
+    const result = advanceEngagement(db.auditEngagements[index], userId, input, retest);
+    db.auditEngagements[index] = result;
+    return result;
+  });
+}
+export async function deleteSecurityAudit(userId: string, id: string) {
+  return withWriteLock(db => {
+    const index = db.auditEngagements.findIndex(a => a.userId === userId && a.id === id);
+    if (index === -1) return false;
+    db.auditEngagements.splice(index, 1);
+    return true;
+  });
 }

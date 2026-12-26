@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import JSZip from 'jszip';
+import { scanZipBuffer } from '../src/lib/scanner';
+import { advanceEngagement, advanceSchema, createEngagement, createSchema, verifyEnvelope, sha } from '../src/lib/audits/workflow';
+import type { Engagement } from '../src/lib/audits/model';
+
+async function main() {
+  const zip = new JSZip(); zip.file('app.py','eval(user_input)\n');
+  const run = await scanZipBuffer(await zip.generateAsync({type:'nodebuffer'}), {
+    userId:'u1', projectId:'p1', projectName:'Audit unit test', inputMethod:'zip',
+  });
+  const options = createSchema.parse({ runId:run.id, title:'Authorized test', authorization:'Owner permission test',
+    scope:'Local test archive', exclusions:'No network', authorized:true });
+  assert.throws(() => createEngagement('other',run,options), /not found/);
+  assert.throws(() => createEngagement('u1',{ ...run,isSampleFixture:true },options), /actual ZIP/);
+  assert.throws(() => createEngagement('u1',{ ...run,inputMethod:'url' },options), /actual ZIP/);
+  assert.throws(() => createSchema.parse({...options,authorized:false}));
+  const original = createEngagement('u1',run,options);
+  const h = crypto.createHash('sha256').update('unit test evidence').digest('hex');
+  const art = { label:'Test artifact',sha256:h,targetSha256:run.archiveSha256,tool:'test',version:'1',status:'completed' };
+  const common = { note:'Unit test notes only',reviewer:'Test operator',artifacts:[] };
+  const step1 = { step:1,...common,build:'not_run',tests:'not_run',coveragePercent:null };
+  const advance = (a:Engagement, payload:unknown, who='u1') => advanceEngagement(a,who,advanceSchema.parse({revision:a.revision,stage:payload}));
+  assert.throws(() => advance(original,step1,'other'), /not found/);
+  assert.throws(() => advance(original,{step:2,...common,components:'x',dependencies:'x',integrations:'x',sbom:'not_available'}),/stage order/);
+  assert.throws(() => advance(original,{...step1,artifacts:[{...art,targetSha256:'0'.repeat(64)}]}),/exact baseline/);
+  assert.throws(() => advance(original,{...step1,build:'passed'}),/completed evidence/);
+  let a = advance(original,step1);
+  a = advance(a,{step:2,...common,components:'app',dependencies:'none known',integrations:'none',sbom:'not_available'});
+  a = advance(a,{step:3,...common,assets:'code',trustBoundaries:'input',threats:'untrusted inputs',invariants:'no arbitrary execution'});
+  const step4 = {step:4,...common,importedCandidates:[],coverage:{sast:'limited',sca:'not_run',secrets:'limited',iac:'not_run'}};
+  assert.throws(() => advance(a,{...step4,coverage:{...step4.coverage,sca:'completed'}}),/matching tool/);
+  a=advance(a,step4);
+  assert.ok(a.candidates.length > 0);
+  const reviews=a.candidates.map(c=>({id:c.id,disposition:'confirmed',severity:c.severity,rationale:'manual unit test',evidenceSha256:h}));
+  const step5={step:5,...common,humanReviewed:true,reviews,artifacts:[art]};
+  assert.throws(()=>advance(a,{...step5,reviews:[]}),/exactly one/);
+  assert.throws(()=>advance(a,{...step5,artifacts:[]}),/completed review evidence/);
+  a=advance(a,step5);
+  const validations=reviews.map(r=>({id:r.id,outcome:'reproduced',rationale:'test',evidenceSha256:h}));
+  const step6={step:6,...common,labMode:'not_run',labAuthorization:'no lab run',validations,artifacts:[art]};
+  assert.throws(()=>advance(a,step6),/isolated-lab/);
+  assert.throws(()=>advance(a,{...step6,labMode:'isolated_authorized_lab',artifacts:[{...art,status:'failed'}]}),/completed matching/);
+  a=advance(a,{...step6,validations:validations.map(v=>({...v,outcome:'tool_error'}))});
+  const step7={step:7,...common,peerReviewed:false,peerReviewer:'Not reviewed',reportSummary:'limited',remediationPlan:'review and fix'};
+  assert.throws(()=>advance(a,{...step7,peerReviewed:true,peerReviewer:'Test operator',artifacts:[art]}),/distinct reviewer/);
+  a=advance(a,step7);
+  const resolutions=reviews.map(r=>({id:r.id,outcome:'fixed',rationale:'test not evidence',evidenceSha256:h}));
+  const step8={step:8,...common,retestRunId:null,riskAcknowledged:true,resolutions,artifacts:[art]};
+  assert.throws(()=>advance(a,step8),/changed source baseline/);
+  assert.throws(()=>advance(a,{...step8,resolutions:resolutions.map(r=>({...r,outcome:'accepted'}))}),/accountable owner/);
+  const key = crypto.generateKeyPairSync('ed25519');
+  const prior=process.env.VERITASK_AUDIT_SIGNING_PRIVATE_KEY;
+  process.env.VERITASK_AUDIT_SIGNING_PRIVATE_KEY=key.privateKey.export({format:'pem',type:'pkcs8'}).toString();
+  const finished=advance(a,{...step8,resolutions:resolutions.map(r=>({...r,outcome:'unresolved'}))});
+  if (prior === undefined) delete process.env.VERITASK_AUDIT_SIGNING_PRIVATE_KEY; else process.env.VERITASK_AUDIT_SIGNING_PRIVATE_KEY=prior;
+  assert.equal(finished.revision,8);
+  assert.equal(finished.report?.report.status,'limited_review');
+  assert.ok(finished.report);
+  assert.ok(verifyEnvelope(finished.report,key.publicKey.export({format:'pem',type:'spki'}).toString()));
+  const changed=structuredClone(finished.report); changed.report.title='tampered';
+  assert.equal(verifyEnvelope(changed,key.publicKey.export({format:'pem',type:'spki'}).toString()),false);
+  assert.equal(finished.stages.every((s,i)=>i===0||s.previousHash===finished.stages[i-1].hash),true);
+  assert.equal(finished.stages.every(({hash,...record})=>sha(record)===hash),true);
+  assert.equal(original.stages.length,0);
+  assert.throws(()=>advance(finished,step8));
+  const unsigned=advance(a,{...step8,resolutions:resolutions.map(r=>({...r,outcome:'unresolved'}))});
+  if (!prior) assert.equal(unsigned.report?.signature,null);
+  console.log('PASS audit lifecycle: 8 stages; authorization, scope, evidence, order, version, review, lab, risk, hash chain and signatures');
+}
+main().catch(e=>{console.error(e);process.exitCode=1});

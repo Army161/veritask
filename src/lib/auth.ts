@@ -1,13 +1,10 @@
 import crypto from 'crypto';
+import { runtimeSecret } from './secrets';
 import { cookies } from 'next/headers';
 import { findUserByApiKey, getUserById } from './store';
 import type { User } from './types';
 
 export const SESSION_COOKIE = 'veritask_session';
-
-const SESSION_SECRET =
-  process.env.VERITASK_SESSION_SECRET ||
-  'veritask-local-dev-session-secret-change-in-production';
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -33,7 +30,7 @@ export function signSessionToken(userId: string): string {
     })
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', runtimeSecret('VERITASK_SESSION_SECRET'))
     .update(payload)
     .digest('base64url');
   return `${payload}.${sig}`;
@@ -44,7 +41,7 @@ export function verifySessionToken(token: string): string | null {
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expected = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', runtimeSecret('VERITASK_SESSION_SECRET'))
     .update(payload)
     .digest('base64url');
   const sigBuf = Buffer.from(sig);

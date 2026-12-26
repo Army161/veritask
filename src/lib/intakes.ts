@@ -114,9 +114,10 @@ async function boundedFetch(
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   const start = Date.now();
   try {
+    await assertSafePublicUrl(url);
     const res = await fetch(url, {
       method,
-      redirect: 'follow',
+      redirect: 'manual',
       signal: controller.signal,
       headers: {
         'User-Agent': 'VeriTask-AI-Verifier/2.0 (+https://veritask-lac.vercel.app)',
@@ -138,10 +139,21 @@ async function boundedFetch(
     let bodyText = '';
     let bodyBytes = 0;
     if (method === 'GET') {
-      const buf = Buffer.from(await res.arrayBuffer());
-      bodyBytes = buf.length;
-      const sliced = buf.length > MAX_HTML_BYTES ? buf.subarray(0, MAX_HTML_BYTES) : buf;
-      bodyText = sliced.toString('utf-8');
+      const reader = res.body?.getReader();
+      const parts: Uint8Array[] = [];
+      if (reader) {
+        try {
+          while (bodyBytes < MAX_HTML_BYTES) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const part = value.subarray(0, MAX_HTML_BYTES - bodyBytes);
+            parts.push(part);
+            bodyBytes += part.byteLength;
+          }
+          if (bodyBytes >= MAX_HTML_BYTES) await reader.cancel();
+        } finally { reader.releaseLock(); }
+      }
+      bodyText = Buffer.concat(parts).toString('utf-8');
     }
 
     const totalMs = Math.max(ttfbMs, Date.now() - start);
@@ -239,7 +251,9 @@ export async function fetchLiveWebsiteSnapshot(params: {
       .slice(0, 6)
       .map(async (routePath) => {
         try {
-          const target = new URL(routePath, finalParsed.origin).toString();
+          const parsedTarget = new URL(routePath, finalParsed.origin);
+          if (parsedTarget.origin !== finalParsed.origin) throw new Error('Cross-origin route rejected.');
+          const target = parsedTarget.toString();
           const r = await boundedFetch(target, params.customHeaders, 'GET');
           crawledRoutes.push({
             path: routePath,
@@ -260,7 +274,7 @@ export async function fetchLiveWebsiteSnapshot(params: {
 
   // Sensitive file exposure probes (/.env, /.git/config)
   const sensitiveProbes: { path: string; status: number; exposed: boolean }[] = [];
-  if (params.probeSensitive !== false) {
+  if (params.probeSensitive === true) {
     for (const probePath of ['/.env', '/.git/config']) {
       try {
         const r = await boundedFetch(

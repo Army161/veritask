@@ -1,3 +1,4 @@
+import { runtimeSecret } from './secrets';
 /**
  * VeriTask AI — Frontier 12-Agent Verification Engine (V2)
  *
@@ -732,8 +733,7 @@ function signReceipt(
     evaluatorStatus: payload.evaluatorStatus,
   });
   const commitment = '0x' + crypto.createHash('sha256').update(canonical).digest('hex');
-  const secret =
-    process.env.VERITASK_RECEIPT_SECRET || 'veritask-local-receipt-signing-key-v1';
+  const secret = runtimeSecret('VERITASK_RECEIPT_SECRET');
   const signature = crypto
     .createHmac('sha256', secret)
     .update(commitment)
