@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { VerificationRun } from '../types';
+import { workerBundleSchema, verifyBundleIntegrity } from './worker';
 import type { AuditCandidate, AuditReport, Baseline, Engagement, ReportEnvelope, StageRecord } from './model';
 
 export class AuditError extends Error {}
@@ -36,15 +37,15 @@ const stages = z.discriminatedUnion('step', [
   z.object({ step: z.literal(2), ...common, components: text, dependencies: text, integrations: text,
     sbom: z.enum(['provided', 'not_available']) }).strict(),
   z.object({ step: z.literal(3), ...common, assets: text, trustBoundaries: text, threats: text, invariants: text }).strict(),
-  z.object({ step: z.literal(4), ...common, importedCandidates: z.array(candidate).max(250),
+  z.object({ step: z.literal(4), ...common, workerBundle:workerBundleSchema.optional(), importedCandidates: z.array(candidate).max(250),
     coverage: z.object({ sast: z.enum(['completed', 'limited', 'not_run']), sca: z.enum(['completed', 'limited', 'not_run']),
       secrets: z.enum(['completed', 'limited', 'not_run']), iac: z.enum(['completed', 'limited', 'not_run']) }).strict() }).strict(),
   z.object({ step: z.literal(5), ...common, reviews: z.array(review).max(1200), humanReviewed: z.literal(true) }).strict(),
-  z.object({ step: z.literal(6), ...common, labAuthorization: text, labMode: z.enum(['isolated_authorized_lab', 'not_run']),
+  z.object({ step: z.literal(6), ...common, discoveredCandidates:z.array(candidate).max(250).optional(), labAuthorization: text, labMode: z.enum(['isolated_authorized_lab', 'not_run']),
     validations: z.array(validation).max(1200) }).strict(),
   z.object({ step: z.literal(7), ...common, peerReviewer: id, peerReviewed: z.boolean(),
     reportSummary: text, remediationPlan: text }).strict(),
-  z.object({ step: z.literal(8), ...common, retestRunId: id.nullable(),
+  z.object({ step: z.literal(8), ...common, discoveredCandidates:z.array(candidate).max(250).optional(), retestWorkerBundle:workerBundleSchema.optional(), retestRunId: id.nullable(),
     resolutions: z.array(resolution).max(1200), riskAcknowledged: z.literal(true) }).strict(),
 ]);
 export const advanceSchema = z.object({ revision: z.number().int().min(0).max(7), stage: stages }).strict();
@@ -126,6 +127,11 @@ export function advanceEngagement(current: Engagement, actor: string, input: Adv
   }
   if (s.artifacts.some(a => a.targetSha256 !== baselineTarget && a.targetSha256 !== revised?.archiveSha256))
     fail('Every evidence artifact must reference the exact baseline or approved retest archive SHA-256.');
+  if((s.step===6||s.step===8)&&s.discoveredCandidates?.length){
+    if(new Set(s.discoveredCandidates.map(c=>c.id)).size!==s.discoveredCandidates.length||
+       s.discoveredCandidates.some(c=>!s.artifacts.some(a=>a.status==='completed'&&a.tool===c.source)))
+      fail('Later-stage candidates require distinct IDs and matching completed evidence.');
+  }
   switch (s.step) {
     case 1:
       for (const [kind, needed] of [['build', s.build !== 'not_run'], ['tests', s.tests !== 'not_run'], ['coverage', s.coveragePercent !== null]] as const)
@@ -135,6 +141,13 @@ export function advanceEngagement(current: Engagement, actor: string, input: Adv
       if (s.sbom === 'provided' && !s.artifacts.some(a => a.kind === 'sbom' && a.status === 'completed')) fail('SBOM requires completed evidence.');
       break;
     case 4: {
+      if (s.workerBundle) {
+        const b=s.workerBundle;
+        if(!verifyBundleIntegrity(b,baselineTarget))fail('Worker bundle digest or version mismatch.');
+        for(const a of b.payload.artifacts)if(!s.artifacts.some(x=>stableJson(x)===stableJson(a)))fail('Every worker artifact must be retained in phase 4.');
+        for(const c of b.payload.importedCandidates)if(!s.importedCandidates.some(x=>stableJson(x)===stableJson(c)))fail('Every worker candidate must be retained for review.');
+        for(const [kind,state] of Object.entries(b.payload.coverage))if(state!=='completed'&&s.coverage[kind as keyof typeof s.coverage]==='completed')fail('Worker did not complete '+kind+'; use limited coverage or omit the bundle.');
+      }
       for (const [kind, status] of Object.entries(s.coverage))
         if (status === 'completed' && !s.artifacts.some(a => a.kind === kind && a.status === 'completed'))
           fail('Completed '+kind+' coverage requires matching tool evidence of that kind.');
@@ -165,6 +178,10 @@ export function advanceEngagement(current: Engagement, actor: string, input: Adv
         fail('Peer review requires a distinct reviewer name and completed review evidence (identity is uploader-attested).');
       break;
     case 8: {
+      if(s.retestWorkerBundle) {
+        if(!revised||!verifyBundleIntegrity(s.retestWorkerBundle,revised.archiveSha256))fail('Retest worker bundle must match the changed baseline.');
+        for(const a of s.retestWorkerBundle.payload.artifacts)if(!s.artifacts.some(x=>stableJson(x)===stableJson(a)))fail('Every retest worker artifact must be retained.');
+      }
       const reviews = current.stages[4].payload.reviews as z.infer<typeof review>[];
       cover(reviews.filter(r => r.disposition !== 'false_positive').map(r => r.id), s.resolutions, 'Resolution');
       for (const r of s.resolutions) {
@@ -203,6 +220,12 @@ export function advanceEngagement(current: Engagement, actor: string, input: Adv
     limit((p[4].reviews as z.infer<typeof review>[]).some(r => r.disposition === 'unresolved'), 'Unresolved candidates remain.');
     limit((p[5].validations as z.infer<typeof validation>[]).some(v => v.outcome !== 'reproduced'), 'One or more confirmed findings lack successful reproduction.');
     limit(p[5].labMode === 'not_run', 'Isolated dynamic validation was not run.');
+    limit(!completedEvidence((p[5].artifacts as z.infer<typeof artifact>[]).filter(a=>a.kind==='lab')), 'No completed isolated-lab artifact was supplied.');
+    limit(Boolean(s.retestWorkerBundle?.payload.importedCandidates.length), 'Retest worker contains candidates requiring separate review.');
+    limit(Boolean((p[5].discoveredCandidates as unknown[]|undefined)?.length)||(s.discoveredCandidates?.length??0)>0,'New lab or retest candidates require another review before approval.');
+    const initialPack=workerBundleSchema.safeParse(p[3].workerBundle);
+    limit(initialPack.success&&(initialPack.data.payload.runs.length!==5||initialPack.data.payload.runs.some(x=>x.status!=='completed')), 'Some isolated worker tools were incomplete or omitted.');
+    limit(Boolean(s.retestWorkerBundle&&(s.retestWorkerBundle.payload.runs.length!==5||s.retestWorkerBundle.payload.runs.some(x=>x.status!=='completed'))),'Retest worker coverage is incomplete.');
     limit(p[6].peerReviewed !== true, 'Independent peer review is not attested.');
     limit(s.resolutions.some(r => r.outcome !== 'fixed'), 'Residual findings or accepted risks remain.');
     limit(Boolean(revised?.candidates.length), 'Retest contains scanner candidates requiring separate review.');

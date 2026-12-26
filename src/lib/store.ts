@@ -3,6 +3,8 @@ import path from 'path';
 import crypto from 'crypto';
 import { get as blobGet, put as blobPut } from '@vercel/blob';
 import type { Engagement } from './audits/model';
+import { approvalConfig, issueApproval, verifyApproval, type ReviewerProof } from './audits/approval';
+import { publishApprovalIndex, revokeApprovalIndex, readApprovalIndex } from './audits/approval-index';
 import { AuditError, createEngagement, advanceEngagement, type CreateInput, type AdvanceInput } from './audits/workflow';
 import type {
   ApiKeyRecord,
@@ -233,9 +235,10 @@ export async function updateUser(
 }
 
 export async function deleteUserAndData(userId: string): Promise<boolean> {
-  return withWriteLock((db) => {
+  return withWriteLock(async (db) => {
     const existed = db.users.some((u) => u.id === userId);
     if (!existed) return false;
+    for(const a of db.auditEngagements.filter(a=>a.userId===userId&&a.approval))await revokeApprovalIndex(a.approval!,true);
     db.users = db.users.filter((u) => u.id !== userId);
     db.auditEngagements = db.auditEngagements.filter(a => a.userId !== userId);
     db.projects = db.projects.filter((p) => p.userId !== userId);
@@ -332,9 +335,10 @@ export async function deleteProjectForUser(
   userId: string,
   projectId: string
 ): Promise<boolean> {
-  return withWriteLock((db) => {
+  return withWriteLock(async (db) => {
     const target = db.projects.find((p) => p.userId === userId && p.id === projectId);
     if (!target) return false;
+    for(const a of db.auditEngagements.filter(a=>a.userId===userId&&a.projectId===projectId&&a.approval))await revokeApprovalIndex(a.approval!,true);
     db.projects = db.projects.filter((p) => !(p.userId === userId && p.id === projectId));
     db.auditEngagements = db.auditEngagements.filter(a => !(a.userId === userId && a.projectId === projectId));
     db.runs = db.runs.filter((r) => !(r.userId === userId && r.projectId === projectId));
@@ -563,10 +567,43 @@ export async function progressSecurityAudit(userId: string, id: string, input: A
   });
 }
 export async function deleteSecurityAudit(userId: string, id: string) {
-  return withWriteLock(db => {
+  return withWriteLock(async db => {
     const index = db.auditEngagements.findIndex(a => a.userId === userId && a.id === id);
     if (index === -1) return false;
+    if(db.auditEngagements[index].approval)await revokeApprovalIndex(db.auditEngagements[index].approval!,true);
     db.auditEngagements.splice(index, 1);
     return true;
   });
+}
+
+export async function issueSecurityApproval(userId:string,id:string,input:{reviewerProof:ReviewerProof;publicConsent:true}){
+  const a=await withWriteLock(db=>{
+    const a=db.auditEngagements.find(x=>x.id===id&&x.userId===userId);
+    if(!a)return null;
+    a.approval=issueApproval(a,input,approvalConfig());
+    return a;
+  });
+  // Persist private approval first; publication failures leave no public seal.
+  if(a?.approval)await publishApprovalIndex(a.approval);
+  return a;
+}
+export async function publishSecurityApproval(userId:string,id:string){
+  const a=await getSecurityAudit(userId,id);
+  if(!a?.approval)return null;
+  const config=approvalConfig();
+  if(!config.enabled||verifyApproval(a.approval,config.issuerPublicKey)!=='active')throw new AuditError('Approval is not eligible for publication.');
+  await publishApprovalIndex(a.approval);
+  return a;
+}
+export async function revokeSecurityApproval(userId:string,id:string){
+  return withWriteLock(async db=>{
+    const a=db.auditEngagements.find(x=>x.id===id&&x.userId===userId);
+    if(!a?.approval)return null;
+    a.approval.revokedAt??=new Date().toISOString();
+    await revokeApprovalIndex(a.approval);
+    return a;
+  });
+}
+export async function getPublicSecurityApproval(id:string){
+  return readApprovalIndex(id);
 }
